@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { getActiveGuildId, getServerSession, type DashboardSession } from './auth';
+import { getServerSession, resolveActiveGuildId, type DashboardSession } from './auth';
 import { fetchDashboardState, type DashboardState } from './dashboardData';
 
 export async function requirePageState(): Promise<{
@@ -10,7 +10,7 @@ export async function requirePageState(): Promise<{
   if (!session) {
     redirect('/login');
   }
-  const guildId = getActiveGuildId(session);
+  const guildId = await resolveActiveGuildId(session);
   if (!guildId) {
     redirect('/login');
   }

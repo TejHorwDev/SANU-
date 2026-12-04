@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Film,
@@ -68,6 +68,35 @@ export default function DashboardShell({
 }: DashboardShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [guilds, setGuilds] = useState<Array<{ id: string; name: string }>>([]);
+  const [activeGuildId, setActiveGuildId] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/guilds', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { activeGuildId?: string; guilds?: Array<{ id: string; name: string }> } | null) => {
+        if (!active || !data) return;
+        if (data.activeGuildId) setActiveGuildId(data.activeGuildId);
+        if (Array.isArray(data.guilds)) setGuilds(data.guilds);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleGuildSwitch(nextGuildId: string) {
+    if (!nextGuildId || nextGuildId === activeGuildId) return;
+    const res = await fetch('/api/auth/switch-guild', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ guildId: nextGuildId }),
+    });
+    if (res.ok) {
+      window.location.reload();
+    }
+  }
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -91,6 +120,20 @@ export default function DashboardShell({
               </span>
             </div>
             <p className="mt-0.5 truncate pl-4 text-[11px] text-zinc-500">{guildName}</p>
+            {guilds.length > 1 && (
+              <select
+                value={activeGuildId}
+                onChange={(e) => void handleGuildSwitch(e.target.value)}
+                aria-label="Switch Discord server"
+                className="mt-2 w-full rounded-md border border-white/10 bg-[#14171f] px-2 py-1 text-[11px] text-zinc-200 focus:outline-none"
+              >
+                {guilds.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
           <button
             type="button"

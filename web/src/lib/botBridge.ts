@@ -7,6 +7,21 @@ export interface BridgeResult<T = Record<string, unknown>> {
   readonly error?: string;
 }
 
+export interface BotGuildSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly memberCount: number;
+  readonly iconUrl: string | null;
+}
+
+export async function fetchBotGuilds(): Promise<BotGuildSummary[]> {
+  const res = await callBotBridge<{ guilds?: BotGuildSummary[] }>('/internal/guilds', 'GET', undefined, 5_000);
+  if (!res.ok || !Array.isArray(res.data?.guilds)) {
+    return [];
+  }
+  return res.data.guilds;
+}
+
 export async function getBotHealthSnapshot(): Promise<{
   botOnline: boolean;
   uptimeSeconds: number;

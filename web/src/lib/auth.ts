@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import { SignJWT, jwtVerify } from 'jose';
+import { fetchBotGuilds } from './botBridge';
 import { getDashboardEnv } from './env';
 
 export const SESSION_COOKIE_NAME = 'sanu_session';
@@ -59,6 +60,21 @@ export async function getServerSession(): Promise<DashboardSession | null> {
 export function getActiveGuildId(session: DashboardSession): string {
   const env = getDashboardEnv();
   return session.guildId || env.defaultGuildId || '';
+}
+
+export async function resolveActiveGuildId(session: DashboardSession): Promise<string> {
+  const env = getDashboardEnv();
+  const guilds = await fetchBotGuilds();
+  if (guilds.length > 0) {
+    if (session.guildId && guilds.some((g) => g.id === session.guildId)) {
+      return session.guildId;
+    }
+    if (env.defaultGuildId && guilds.some((g) => g.id === env.defaultGuildId)) {
+      return env.defaultGuildId;
+    }
+    return guilds[0]!.id;
+  }
+  return env.defaultGuildId || session.guildId || '';
 }
 
 function isLoopbackHostValue(raw: string | null): boolean {

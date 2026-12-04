@@ -114,6 +114,17 @@ export function startBotControlServer(
       }
 
       try {
+        if (req.method === 'GET' && pathname === '/internal/guilds') {
+          const guilds = [...client.guilds.cache.values()].map((g) => ({
+            id: g.id,
+            name: g.name,
+            memberCount: g.memberCount,
+            iconUrl: g.iconURL({ size: 128 }),
+          }));
+          sendJson(res, 200, { guilds });
+          return;
+        }
+
         if (req.method === 'GET' && pathname === '/internal/guild-entities') {
           const guildId = reqUrl.searchParams.get('guildId') || client.env?.DISCORD_GUILD_ID;
           if (!guildId) {
