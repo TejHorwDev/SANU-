@@ -17,7 +17,7 @@ export async function getBotHealthSnapshot(): Promise<{
   try {
     const res = await fetch(`${env.botControlUrl}/health`, {
       cache: 'no-store',
-      signal: AbortSignal.timeout(2_000),
+      signal: AbortSignal.timeout(4_500),
     });
     if (!res.ok) {
       return {
@@ -64,7 +64,7 @@ export async function callBotBridge<T = Record<string, unknown>>(
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       cache: 'no-store',
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(12_000),
     });
 
     const data = (await res.json().catch(() => ({}))) as T & { error?: string };

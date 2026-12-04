@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { NextResponse, type NextRequest } from 'next/server';
-import { OAUTH_STATE_COOKIE } from '@/lib/auth';
+import { getExternalOrigin, OAUTH_STATE_COOKIE } from '@/lib/auth';
 import { getDashboardEnv } from '@/lib/env';
 
 export async function GET(req: NextRequest) {
   const env = getDashboardEnv();
-  const origin = req.nextUrl.origin;
+  const origin = getExternalOrigin(req);
 
   if (!env.discordClientId || !env.discordClientSecret) {
     return NextResponse.redirect(`${origin}/login?error=oauth_not_configured`);

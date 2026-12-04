@@ -1,6 +1,11 @@
 import { cookies } from 'next/headers';
 import { NextResponse, type NextRequest } from 'next/server';
-import { OAUTH_STATE_COOKIE, SESSION_COOKIE_NAME, signDashboardSession } from '@/lib/auth';
+import {
+  getExternalOrigin,
+  OAUTH_STATE_COOKIE,
+  SESSION_COOKIE_NAME,
+  signDashboardSession,
+} from '@/lib/auth';
 import { getDashboardEnv } from '@/lib/env';
 
 interface DiscordUser {
@@ -32,7 +37,7 @@ function hasManagePermission(guild: DiscordPartialGuild): boolean {
 
 export async function GET(req: NextRequest) {
   const env = getDashboardEnv();
-  const origin = req.nextUrl.origin;
+  const origin = getExternalOrigin(req);
 
   if (!env.discordClientId || !env.discordClientSecret) {
     return NextResponse.redirect(`${origin}/login?error=oauth_not_configured`);

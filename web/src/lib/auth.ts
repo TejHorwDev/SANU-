@@ -96,3 +96,23 @@ export function isDirectLoopbackHeaders(headerSource: { get(name: string): strin
   }
   return isLoopbackHostValue(headerSource.get('host'));
 }
+
+export function getExternalOrigin(req: {
+  nextUrl: URL;
+  headers: { get(name: string): string | null };
+}): string {
+  const configured =
+    process.env.DASHBOARD_PUBLIC_URL?.trim().replace(/\/+$/, '') ||
+    process.env.RENDER_EXTERNAL_URL?.trim().replace(/\/+$/, '');
+  if (configured) return configured;
+
+  const proto =
+    req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() ||
+    req.nextUrl.protocol.replace(':', '') ||
+    'http';
+  const host =
+    req.headers.get('x-forwarded-host')?.split(',')[0]?.trim() ||
+    req.headers.get('host')?.trim() ||
+    req.nextUrl.host;
+  return `${proto}://${host}`;
+}
