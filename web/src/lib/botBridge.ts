@@ -53,6 +53,7 @@ export async function callBotBridge<T = Record<string, unknown>>(
   path: string,
   method: 'GET' | 'POST',
   body?: Record<string, unknown>,
+  timeoutMs = 12_000,
 ): Promise<BridgeResult<T>> {
   const env = getDashboardEnv();
   try {
@@ -64,7 +65,7 @@ export async function callBotBridge<T = Record<string, unknown>>(
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       cache: 'no-store',
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     const data = (await res.json().catch(() => ({}))) as T & { error?: string };

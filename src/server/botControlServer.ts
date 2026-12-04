@@ -15,6 +15,13 @@ import {
   syncPanelFromDashboard,
   syncShopFromDashboard,
 } from '../services/discordSyncService.js';
+import {
+  executeLegacyChannelMigration,
+  previewLegacyChannelMigration,
+  runFullGuildSync,
+  syncLegacyRoleMembers,
+  type LegacyMigrationMode,
+} from '../services/legacyMigrationService.js';
 import { logger } from '../utils/logger.js';
 import type { HealthServerHandle, HealthStatusSnapshot } from './health.js';
 
@@ -285,6 +292,61 @@ export function startBotControlServer(
               return;
             }
             const resData = await applyAndSyncGlobalAccentColor(client, guildId, colorInt);
+            sendJson(res, 200, resData);
+            return;
+          }
+          case '/internal/migrate/preview': {
+            const mode = String(body.mode ?? 'proofs') as LegacyMigrationMode;
+            const resData = await previewLegacyChannelMigration(client, {
+              guildId,
+              mode,
+              sourceChannelId:
+                typeof body.sourceChannelId === 'string' ? body.sourceChannelId : null,
+              limit: typeof body.limit === 'number' ? body.limit : 100,
+              defaultProductSlug:
+                typeof body.defaultProductSlug === 'string' ? body.defaultProductSlug : undefined,
+              includeAlreadyStyled: Boolean(body.includeAlreadyStyled),
+            });
+            sendJson(res, 200, resData);
+            return;
+          }
+          case '/internal/migrate/execute': {
+            const mode = String(body.mode ?? 'proofs') as LegacyMigrationMode;
+            const resData = await executeLegacyChannelMigration(client, {
+              guildId,
+              mode,
+              sourceChannelId:
+                typeof body.sourceChannelId === 'string' ? body.sourceChannelId : null,
+              targetChannelId:
+                typeof body.targetChannelId === 'string' ? body.targetChannelId : null,
+              limit: typeof body.limit === 'number' ? body.limit : 100,
+              defaultProductSlug:
+                typeof body.defaultProductSlug === 'string' ? body.defaultProductSlug : undefined,
+              deleteOriginals: body.deleteOriginals !== false,
+              saveMediaToNeon: body.saveMediaToNeon !== false,
+              createOrdersFromProofs: Boolean(body.createOrdersFromProofs),
+              includeAlreadyStyled: Boolean(body.includeAlreadyStyled),
+            });
+            sendJson(res, 200, resData);
+            return;
+          }
+          case '/internal/migrate/roles': {
+            const resData = await syncLegacyRoleMembers(client, {
+              guildId,
+              sourceRoleIds: Array.isArray(body.sourceRoleIds)
+                ? body.sourceRoleIds.filter((r): r is string => typeof r === 'string')
+                : [],
+              productSlug: typeof body.productSlug === 'string' ? body.productSlug : undefined,
+              planLabel: typeof body.planLabel === 'string' ? body.planLabel : undefined,
+              durationRaw: typeof body.durationRaw === 'string' ? body.durationRaw : 'lifetime',
+              grantUnifiedClientRole: body.grantUnifiedClientRole !== false,
+              dryRun: Boolean(body.dryRun),
+            });
+            sendJson(res, 200, resData);
+            return;
+          }
+          case '/internal/migrate/sync-all': {
+            const resData = await runFullGuildSync(client, guildId);
             sendJson(res, 200, resData);
             return;
           }

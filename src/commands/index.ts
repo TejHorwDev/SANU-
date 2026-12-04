@@ -3,6 +3,7 @@ import { announceCommand } from './admin/announce.js';
 import { clientCommand } from './admin/client.js';
 import { guideCommand } from './admin/guide.js';
 import { linksCommand } from './admin/links.js';
+import { migrateCommand } from './admin/migrate.js';
 import { proofCommand } from './admin/proof.js';
 import { rulesCommand } from './admin/rules.js';
 import { setupCommand } from './admin/setup.js';
@@ -31,5 +32,6 @@ export const commands: readonly BotCommand[] = [
   proofCommand,
   clientCommand,
   reviewCommand,
+  migrateCommand,
   ...musicCommands,
 ];

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import {
+  ArrowLeftRight,
   Film,
   Layers,
   LayoutDashboard,
@@ -40,6 +41,7 @@ const NAV_ITEMS = [
   { href: '/operations', label: 'Orders, Tickets & Reviews', icon: ShieldCheck },
   { href: '/music', label: 'Music Console', icon: Music2 },
   { href: '/media', label: 'Neon Media Vault', icon: Film },
+  { href: '/migration', label: 'Sync & Migration', icon: ArrowLeftRight },
 ] as const;
 
 function formatUptime(sec: number): string {

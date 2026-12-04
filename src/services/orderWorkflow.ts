@@ -186,9 +186,11 @@ export async function postPaymentProofMessage(input: {
   notes?: string | null;
   anonymous?: boolean;
   verifiedByTag: string;
+  confirmedAt?: Date;
+  channelIdOverride?: string;
 }): Promise<{ ok: true; channelId: string; messageId: string } | { ok: false; reason: string }> {
   const guildConfig = await input.client.guildConfigService?.getConfig(input.guild.id);
-  const proofChannelId = guildConfig?.paymentProofChannelId;
+  const proofChannelId = input.channelIdOverride ?? guildConfig?.paymentProofChannelId;
   if (!proofChannelId) {
     return {
       ok: false,
@@ -204,6 +206,13 @@ export async function postPaymentProofMessage(input: {
     };
   }
 
+  const resolvedFiles =
+    input.files && input.files.length > 0
+      ? input.files
+      : input.client.mediaService && input.proofUrl
+        ? await input.client.mediaService.resolveDiscordAttachments([input.proofUrl])
+        : undefined;
+
   const card = buildPaymentProofCard({
     guildName: input.guild.name,
     buyerUserId: input.buyerUserId,
@@ -217,12 +226,13 @@ export async function postPaymentProofMessage(input: {
     anonymous: input.anonymous,
     verifiedByTag: input.verifiedByTag,
     accentColor: guildConfig?.globalAccentColor,
+    confirmedAt: input.confirmedAt,
   });
 
   const sent = await channel.send({
     ...card,
     allowedMentions: { parse: [] },
-    ...(input.files && input.files.length > 0 ? { files: input.files } : {}),
+    ...(resolvedFiles && resolvedFiles.length > 0 ? { files: resolvedFiles } : {}),
   });
 
   return { ok: true, channelId: proofChannelId, messageId: sent.id };

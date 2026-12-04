@@ -21,6 +21,7 @@ export class ReviewService {
     comment: string;
     verifiedBuyer: boolean;
     messageId?: string | null;
+    createdAt?: Date;
   }): Promise<ReviewRow> {
     const rating = Math.min(5, Math.max(1, Math.round(input.rating)));
     const comment = truncateText(input.comment.trim(), 1200);
@@ -39,6 +40,7 @@ export class ReviewService {
         comment,
         verifiedBuyer: input.verifiedBuyer,
         messageId: input.messageId ?? null,
+        ...(input.createdAt ? { createdAt: input.createdAt } : {}),
       })
       .returning();
 

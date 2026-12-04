@@ -99,6 +99,7 @@ export class OrderService {
     proofMessageId?: string | null;
     expiresAt?: Date | null;
     status?: OrderStatus;
+    createdAt?: Date;
   }): Promise<OrderRow> {
     const slug = toSlug(input.productSlug) || 'custom';
     const [row] = await this.db
@@ -114,6 +115,7 @@ export class OrderService {
         proofMessageId: input.proofMessageId ?? null,
         status: input.status ?? 'active',
         expiresAt: input.expiresAt ?? null,
+        ...(input.createdAt ? { createdAt: input.createdAt } : {}),
       })
       .returning();
 

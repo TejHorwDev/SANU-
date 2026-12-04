@@ -55,6 +55,7 @@ export function buildPaymentProofCard(input: {
   anonymous?: boolean;
   verifiedByTag: string;
   accentColor?: number;
+  confirmedAt?: Date | string;
 }): ComponentsV2Payload {
   const accent = input.accentColor ?? INDRA_COLORS.GREEN;
   const containers: Array<{ accentColor?: number; blocks: CardBlock[] }> = [];
@@ -76,7 +77,7 @@ export function buildPaymentProofCard(input: {
     });
   }
 
-  const nowUnix = Math.floor(Date.now() / 1000);
+  const nowUnix = input.confirmedAt ? toUnix(input.confirmedAt) : Math.floor(Date.now() / 1000);
   containers.push({
     blocks: [
       {
