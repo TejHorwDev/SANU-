@@ -3,10 +3,14 @@ import { BotClient } from './types/bot.js';
 
 /**
  * Create the configured Discord client instance.
- * Add extra GatewayIntentBits here as future features require them.
+ * Includes GuildMembers for #WELCOME onboarding and role automation.
  */
 export function createBotClient(): BotClient {
   return new BotClient({
-    intents: [GatewayIntentBits.Guilds],
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMembers,
+      GatewayIntentBits.GuildVoiceStates,
+    ],
   });
 }

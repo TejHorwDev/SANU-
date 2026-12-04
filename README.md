@@ -1,25 +1,27 @@
 # SANU (`INDRA BOT`)
 
-Modular Discord bot foundation built with **Node.js**, **TypeScript**, and **discord.js v14**.
+Modular Discord bot built with **Node.js**, **TypeScript**, **discord.js v14 (Components V2)**, and **PostgreSQL (Supabase / Neon)**.
 
-## How the Bot Works
-
-1. **Configuration (`src/config/env.ts`)**: Loads `.env` and validates credentials (`DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, optional `DISCORD_GUILD_ID`) with Zod before startup.
-2. **Client & Intents (`src/client.ts`)**: Creates the `BotClient` with typed command and cooldown registries (`src/types/bot.ts`).
-3. **Commands (`src/commands/`)**: Modular slash commands exported via `src/commands/index.ts` and validated/registered by `src/loaders/commandLoader.ts`.
-4. **Events (`src/events/`)**: Typed Discord gateway handlers (`clientReady`, `interactionCreate`) bound via `src/loaders/eventLoader.ts`.
-5. **Services (`src/services/`)**: Business logic layer kept separate from Discord transport handlers so features can scale cleanly.
+## Current Phase Implemented: Phase 1
+- **PostgreSQL + Drizzle ORM (`src/db/`):** Idempotent schema for guild config, managed panels, shop products, guides, tickets, client orders, reviews, and music settings.
+- **Server Sync (`/setup`):**
+  - `/setup auto-detect` — Matches your existing Discord channels (`ADMIN-COMMANDS`, `WELCOME`, `RULES`, `WEBSITES-LINKS`, `ANNOUNCEMENT`, `PAYMENT-PROOF`, `CLIENT-REVIEW`, `SHOP SECTION`, `STUFFS`, `TICKET`, `CLIENT-CHAT`, `CLIENT SUPPORT`, `PUBLIC VOICE`) and roles (`@</> MEMBERS`, `@Client`, `@Staff`).
+  - `/setup channel` — Map any channel slot manually.
+  - `/setup role` — Set Member, Client, or Staff roles.
+  - `/setup view` — View all current mappings and DB connection status.
+  - `/setup preview-card` — Preview a live Components V2 card layout.
+- **Components V2 Engine (`src/utils/cardBuilder.ts`, `src/services/panelService.ts`):** Builds stacked containers, accent bars, media galleries, sections, dividers, and action rows, plus edits existing panel messages in place.
+- **Render Health Server (`src/server/health.ts`):** Exposes `GET /health` when enabled or in production.
 
 ## Setup
 
 1. Open [Discord Developer Portal](https://discord.com/developers/applications) and select **SANU**.
-2. Copy your **Application ID** (`General Information`) and **Bot Token** (`Bot` tab).
-3. Invite the bot to your test server (`OAuth2 -> URL Generator`, scopes: `bot` + `applications.commands`).
-4. Fill in `.env`:
+2. Fill in `.env`:
    - `DISCORD_TOKEN`
    - `DISCORD_CLIENT_ID`
-   - `DISCORD_GUILD_ID` (optional, recommended during dev for instant slash command updates)
-5. Register slash commands and start the bot:
+   - `DISCORD_GUILD_ID` (optional, recommended for instant dev slash-command sync)
+   - `DATABASE_URL` (Supabase Session Pooler or Neon Postgres URL)
+3. Deploy commands and start:
 
 ```bash
 npm run deploy
@@ -34,4 +36,4 @@ npm run dev
 - `npm run typecheck` — Run TypeScript type checking (`tsc --noEmit`)
 - `npm run build` — Compile TypeScript to `dist/`
 - `npm start` — Run compiled build (`node dist/index.js`)
-- `npm test` — Run unit tests (`vitest run`)
+- `npm test` — Run unit & PostgreSQL integration tests (`vitest run`)

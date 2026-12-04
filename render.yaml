@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: sanu-discord-bot
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ENABLE_HEALTH_SERVER
+        value: "true"
+      - key: LOG_LEVEL
+        value: info
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: BOT_OWNER_IDS
+        sync: false

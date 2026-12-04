@@ -1,0 +1,92 @@
+import { Pool } from 'pg';
+import { getDashboardEnv } from './env';
+
+function resolveSsl(databaseUrl: string): {
+  connectionString: string;
+  ssl: false | { rejectUnauthorized: false };
+} {
+  try {
+    const parsed = new URL(databaseUrl);
+    const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
+    if (sslMode === 'disable') {
+      return { connectionString: databaseUrl, ssl: false };
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    if (isLocal && sslMode !== 'require' && sslMode !== 'verify-full') {
+      return { connectionString: databaseUrl, ssl: false };
+    }
+    if (
+      (sslMode === 'prefer' || sslMode === 'require' || sslMode === 'verify-ca') &&
+      !parsed.searchParams.has('uselibpqcompat')
+    ) {
+      parsed.searchParams.set('uselibpqcompat', 'true');
+    }
+    return {
+      connectionString: parsed.toString(),
+      ssl: { rejectUnauthorized: false },
+    };
+  } catch {
+    return { connectionString: databaseUrl, ssl: false };
+  }
+}
+
+declare global {
+  var __sanuPgPool: Pool | undefined;
+  var __sanuSchemaEnsured: boolean | undefined;
+}
+
+export function getPool(): Pool {
+  if (!globalThis.__sanuPgPool) {
+    const { databaseUrl } = getDashboardEnv();
+    if (!databaseUrl) {
+      throw new Error('DATABASE_URL is missing in .env');
+    }
+    const { connectionString, ssl } = resolveSsl(databaseUrl);
+    globalThis.__sanuPgPool = new Pool({
+      connectionString,
+      ssl,
+      max: 8,
+    });
+  }
+  return globalThis.__sanuPgPool;
+}
+
+export async function ensureDashboardDb(): Promise<Pool> {
+  const pool = getPool();
+  if (!globalThis.__sanuSchemaEnsured) {
+    globalThis.__sanuSchemaEnsured = true;
+    await pool.query(`
+      ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS global_accent_color INTEGER NOT NULL DEFAULT 15680580;
+      ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS brand_name TEXT NOT NULL DEFAULT 'INDRA BOT SYSTEM';
+      ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS review_submit_channel_id TEXT;
+      ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_background_url TEXT;
+      ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_accent_color TEXT NOT NULL DEFAULT '#8b5cf6';
+      ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_animated BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_style TEXT NOT NULL DEFAULT 'native';
+      ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS enforce_music_channel BOOLEAN NOT NULL DEFAULT TRUE;
+      CREATE TABLE IF NOT EXISTS media_assets (
+        id TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        data_base64 TEXT NOT NULL,
+        tag TEXT NOT NULL DEFAULT 'general',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS media_assets_guild_created_idx ON media_assets (guild_id, created_at DESC);
+    `);
+  }
+  return pool;
+}
+
+export async function ensureGuildConfigRow(guildId: string) {
+  const pool = await ensureDashboardDb();
+  await pool.query(
+    `INSERT INTO guild_configs (guild_id) VALUES ($1) ON CONFLICT (guild_id) DO NOTHING`,
+    [guildId],
+  );
+  const res = await pool.query(`SELECT * FROM guild_configs WHERE guild_id = $1 LIMIT 1`, [guildId]);
+  return res.rows[0];
+}

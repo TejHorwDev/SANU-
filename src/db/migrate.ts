@@ -1,0 +1,188 @@
+import { sql } from 'drizzle-orm';
+import type { BotDatabase } from './client.js';
+
+export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS guild_configs (
+    guild_id TEXT PRIMARY KEY,
+    staff_role_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    member_role_id TEXT,
+    client_role_id TEXT,
+    admin_channel_id TEXT,
+    registration_channel_id TEXT,
+    welcome_channel_id TEXT,
+    rules_channel_id TEXT,
+    links_channel_id TEXT,
+    announcement_channel_id TEXT,
+    payment_proof_channel_id TEXT,
+    review_channel_id TEXT,
+    review_submit_channel_id TEXT,
+    ticket_channel_id TEXT,
+    ticket_category_id TEXT,
+    transcript_channel_id TEXT,
+    client_chat_channel_id TEXT,
+    support_voice_channel_id TEXT,
+    music_voice_channel_id TEXT,
+    music_text_channel_id TEXT,
+    shop_channels JSONB NOT NULL DEFAULT '{}'::jsonb,
+    guide_channels JSONB NOT NULL DEFAULT '{}'::jsonb,
+    global_accent_color INTEGER NOT NULL DEFAULT 15680580,
+    brand_name TEXT NOT NULL DEFAULT 'INDRA BOT SYSTEM',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+  `ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS review_submit_channel_id TEXT;`,
+  `ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS global_accent_color INTEGER NOT NULL DEFAULT 15680580;`,
+  `ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS brand_name TEXT NOT NULL DEFAULT 'INDRA BOT SYSTEM';`,
+
+  `CREATE TABLE IF NOT EXISTS managed_panels (
+    id SERIAL PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    panel_key TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS managed_panels_guild_key_idx
+    ON managed_panels (guild_id, panel_key);`,
+
+  `CREATE TABLE IF NOT EXISTS products (
+    id SERIAL PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'GENERAL',
+    license TEXT NOT NULL DEFAULT 'STANDARD',
+    status TEXT NOT NULL DEFAULT 'available',
+    promo_text TEXT,
+    plans_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    delivery TEXT NOT NULL DEFAULT 'Within 1 hour',
+    features_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    included TEXT,
+    requirements TEXT,
+    refund_policy TEXT,
+    thumbnail_url TEXT,
+    banner_url TEXT,
+    accent_color INTEGER NOT NULL DEFAULT 15680580,
+    footer_text TEXT NOT NULL DEFAULT 'INDRA BOT SYSTEM',
+    channel_id TEXT,
+    message_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS products_guild_slug_idx
+    ON products (guild_id, slug);`,
+
+  `CREATE TABLE IF NOT EXISTS guides (
+    id SERIAL PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT,
+    sections_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    faq_items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    banner_url TEXT,
+    accent_color INTEGER NOT NULL DEFAULT 15680580,
+    channel_id TEXT,
+    message_id TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS guides_guild_slug_idx
+    ON guides (guild_id, slug);`,
+
+  `CREATE TABLE IF NOT EXISTS tickets (
+    id SERIAL PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    ticket_number INTEGER NOT NULL,
+    channel_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    category TEXT NOT NULL,
+    product_slug TEXT,
+    plan_label TEXT,
+    payment_method TEXT,
+    notes TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    claimed_by TEXT,
+    transcript_text TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    closed_at TIMESTAMPTZ
+  );`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS tickets_guild_number_idx
+    ON tickets (guild_id, ticket_number);`,
+
+  `CREATE TABLE IF NOT EXISTS client_orders (
+    id SERIAL PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    product_slug TEXT NOT NULL,
+    plan_label TEXT NOT NULL,
+    amount_text TEXT,
+    payment_method TEXT,
+    ticket_id INTEGER,
+    proof_message_id TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    expires_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+  `CREATE INDEX IF NOT EXISTS client_orders_guild_user_idx
+    ON client_orders (guild_id, user_id);`,
+  `CREATE INDEX IF NOT EXISTS client_orders_status_expires_idx
+    ON client_orders (status, expires_at);`,
+
+  `CREATE TABLE IF NOT EXISTS reviews (
+    id SERIAL PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    product_slug TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    comment TEXT NOT NULL,
+    verified_buyer BOOLEAN NOT NULL DEFAULT FALSE,
+    message_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+  `CREATE INDEX IF NOT EXISTS reviews_guild_product_idx
+    ON reviews (guild_id, product_slug);`,
+
+  `CREATE TABLE IF NOT EXISTS music_settings (
+    guild_id TEXT PRIMARY KEY,
+    default_volume INTEGER NOT NULL DEFAULT 85,
+    twenty_four_seven BOOLEAN NOT NULL DEFAULT FALSE,
+    autoplay BOOLEAN NOT NULL DEFAULT FALSE,
+    default_filter TEXT NOT NULL DEFAULT 'clear',
+    voice_channel_id TEXT,
+    text_channel_id TEXT,
+    card_background_url TEXT,
+    card_accent_color TEXT NOT NULL DEFAULT '#8b5cf6',
+    card_animated BOOLEAN NOT NULL DEFAULT FALSE,
+    card_style TEXT NOT NULL DEFAULT 'native',
+    enforce_music_channel BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+  `ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_background_url TEXT;`,
+  `ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_accent_color TEXT NOT NULL DEFAULT '#8b5cf6';`,
+  `ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_animated BOOLEAN NOT NULL DEFAULT FALSE;`,
+  `ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_style TEXT NOT NULL DEFAULT 'native';`,
+  `ALTER TABLE music_settings ALTER COLUMN card_animated SET DEFAULT FALSE;`,
+  `ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS enforce_music_channel BOOLEAN NOT NULL DEFAULT TRUE;`,
+
+  `CREATE TABLE IF NOT EXISTS media_assets (
+    id TEXT PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    data_base64 TEXT NOT NULL,
+    tag TEXT NOT NULL DEFAULT 'general',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+  `CREATE INDEX IF NOT EXISTS media_assets_guild_created_idx
+    ON media_assets (guild_id, created_at DESC);`,
+];
+
+/**
+ * Create all bot tables and unique indexes if they do not already exist.
+ */
+export async function ensureSchema(db: BotDatabase): Promise<void> {
+  for (const statement of SCHEMA_DDL_STATEMENTS) {
+    await db.execute(sql.raw(statement));
+  }
+}
