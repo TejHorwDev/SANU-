@@ -3,10 +3,7 @@ import type { Guild, MessageCreateOptions, MessageEditOptions } from 'discord.js
 import type { BotDatabase } from '../db/client.js';
 import { managedPanels, type ManagedPanelRow } from '../db/schema.js';
 import { logger } from '../utils/logger.js';
-import {
-  getDiscordAttachmentNameForAsset,
-  type MediaService,
-} from './mediaService.js';
+import { type MediaService } from './mediaService.js';
 
 export interface PanelSyncOptions {
   readonly guild: Guild;
@@ -42,20 +39,28 @@ export class PanelService {
   ): Promise<Array<{ attachment: Buffer; name: string }>> {
     if (!this.mediaService || !payload.components) return [];
     const serialized = JSON.stringify(payload.components);
-    const regex = /attachment:\/\/([a-f0-9]{12})-([a-zA-Z0-9._-]+)/g;
+    const regex = /attachment:\/\/([a-f0-9]{8,32})-([a-zA-Z0-9._-]+)/g;
     const seen = new Set<string>();
     const files: Array<{ attachment: Buffer; name: string }> = [];
 
     for (const match of serialized.matchAll(regex)) {
       const id = match[1];
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
+      const refFilename = match[2];
+      if (!id || !refFilename) continue;
+      const attachmentName = `${id}-${refFilename}`;
+      if (seen.has(attachmentName)) continue;
+      seen.add(attachmentName);
       const loaded = await this.mediaService.getMediaBinary(id);
       if (loaded) {
         files.push({
           attachment: loaded.buffer,
-          name: getDiscordAttachmentNameForAsset(id, loaded.filename),
+          name: attachmentName,
         });
+      } else {
+        logger.warn(
+          'Panels',
+          `Referenced Neon media asset "${id}" (${refFilename}) not found in media_assets table.`,
+        );
       }
     }
     return files;
@@ -131,30 +136,42 @@ export class PanelService {
     }
 
     const existing = await this.getPanel(guild.id, panelKey);
-    const hasExplicitFiles = Boolean(payload.files && payload.files.length > 0);
+    const explicitFiles = Array.isArray(payload.files) ? payload.files : [];
     const dbMediaFiles = await this.resolveComponentDbMediaFiles(payload);
+    type AttachmentInput = NonNullable<MessageCreateOptions['files']>[number];
+    const requiredFiles: AttachmentInput[] = [...explicitFiles];
+    const seenNames = new Set(
+      explicitFiles.map((f) => (typeof f === 'object' && f && 'name' in f ? String(f.name) : '')),
+    );
+    for (const dbFile of dbMediaFiles) {
+      if (!seenNames.has(dbFile.name)) {
+        seenNames.add(dbFile.name);
+        requiredFiles.push(dbFile);
+      }
+    }
 
     if (existing && existing.channelId === channelId) {
       try {
         const message = await targetChannel.messages.fetch(existing.messageId);
         const existingAttachmentNames = new Set(
-          message.attachments?.map((att) => att.name ?? '') ?? [],
+          Array.from(message.attachments?.values?.() ?? []).map((att) => att.name ?? ''),
         );
-        const missingDbFiles = dbMediaFiles.filter(
-          (f) => !existingAttachmentNames.has(f.name),
-        );
+        const allRequiredPresent =
+          requiredFiles.length > 0 &&
+          requiredFiles.every((f) => {
+            const fname = typeof f === 'object' && f && 'name' in f ? String(f.name) : '';
+            return fname !== '' && existingAttachmentNames.has(fname);
+          });
 
         let editPayload: MessageEditOptions;
-        if (hasExplicitFiles || clearAttachments) {
-          editPayload = { ...payload, attachments: [] };
-        } else if (missingDbFiles.length > 0 || (dbMediaFiles.length === 0 && existingAttachmentNames.size > 0 && payload.components)) {
-          // Attach newly referenced Neon DB media or prune removed attachments cleanly
-          const allDbIdsMatch = dbMediaFiles.every((f) => existingAttachmentNames.has(f.name));
-          if (!allDbIdsMatch && dbMediaFiles.length > 0) {
-            editPayload = { ...payload, files: dbMediaFiles, attachments: [] };
+        if (requiredFiles.length > 0) {
+          if (!allRequiredPresent || clearAttachments || existingAttachmentNames.size !== requiredFiles.length) {
+            editPayload = { ...payload, files: requiredFiles, attachments: [] };
           } else {
             editPayload = payload;
           }
+        } else if (clearAttachments) {
+          editPayload = { ...payload, attachments: [] };
         } else {
           editPayload = payload;
         }
@@ -180,14 +197,18 @@ export class PanelService {
       }
     }
 
-    const combinedFallback = [
-      ...(Array.isArray(fallbackFiles) ? fallbackFiles : []),
-      ...dbMediaFiles,
-    ];
+    const combinedSendFiles: AttachmentInput[] = [...requiredFiles];
+    if (explicitFiles.length === 0 && Array.isArray(fallbackFiles)) {
+      for (const ff of fallbackFiles) {
+        const fname = typeof ff === 'object' && ff && 'name' in ff ? String(ff.name) : '';
+        if (!fname || !seenNames.has(fname)) {
+          if (fname) seenNames.add(fname);
+          combinedSendFiles.push(ff);
+        }
+      }
+    }
     const sendPayload: MessageCreateOptions =
-      !hasExplicitFiles && combinedFallback.length > 0
-        ? { ...payload, files: combinedFallback }
-        : payload;
+      combinedSendFiles.length > 0 ? { ...payload, files: combinedSendFiles } : payload;
     const createdMsg = await targetChannel.send(sendPayload);
     await this.upsertPanel(guild.id, panelKey, channelId, createdMsg.id, metadata);
     return { action: 'created', channelId, messageId: createdMsg.id };

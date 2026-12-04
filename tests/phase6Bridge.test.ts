@@ -142,9 +142,58 @@ describe('Phase 6 Bot Backend: Permanent Neon Media Vault, Global Line Color & C
       `${saved.id}-anime-showcase-banner.gif`,
     );
 
+    // Regression: 16-char Web Vault uploads + editing existing message with clearAttachments=true MUST still attach Neon DB files!
+    const webId = 'a10596562fcb47e4';
+    await db.insert(schema.mediaAssets).values({
+      id: webId,
+      guildId,
+      filename: 'sanu.jpg',
+      mimeType: 'image/jpeg',
+      byteSize: fakeGif.byteLength,
+      dataBase64: fakeGif.toString('base64'),
+      tag: 'rules',
+    });
+
+    const editMock = vi.fn().mockResolvedValue({ id: 'msg-901' });
+    const mockGuildEdit = {
+      id: guildId,
+      channels: {
+        fetch: vi.fn().mockResolvedValue({
+          id: 'ch-rules',
+          isTextBased: () => true,
+          send: sendMock,
+          messages: {
+            fetch: vi.fn().mockResolvedValue({
+              id: 'msg-901',
+              attachments: new Map(),
+              edit: editMock,
+            }),
+          },
+        }),
+      },
+    } as unknown as import('discord.js').Guild;
+
+    const rulesWebMediaPayload = buildRulesCard({
+      ...DEFAULT_RULES_CONFIG,
+      thumbnailUrl: `dbmedia://${webId}/sanu.jpg`,
+    });
+    const editRes = await panelService.syncDiscordPanel({
+      guild: mockGuildEdit,
+      panelKey: 'rules',
+      channelId: 'ch-rules',
+      payload: rulesWebMediaPayload as unknown as import('discord.js').MessageCreateOptions,
+      clearAttachments: true,
+    });
+    expect(editRes.action).toBe('edited');
+    expect(editMock).toHaveBeenCalledTimes(1);
+    expect(editMock.mock.calls[0]?.[0]?.files).toHaveLength(1);
+    expect(editMock.mock.calls[0]?.[0]?.files[0]?.name).toBe(`${webId}-sanu.jpg`);
+
     // Persists until explicit delete
     const deleted = await mediaService.deleteMedia(guildId, saved.id);
     expect(deleted).toBe(true);
+    expect(await mediaService.listGuildMedia(guildId)).toHaveLength(1);
+    expect(await mediaService.deleteMedia(guildId, webId)).toBe(true);
     expect(await mediaService.listGuildMedia(guildId)).toHaveLength(0);
   });
 

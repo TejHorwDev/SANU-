@@ -53,7 +53,7 @@ const REVIEW_SUBMIT_ALIASES = new Set([
   'add review',
 ]);
 
-async function ensureReviewSubmitChannel(
+export async function ensureReviewSubmitChannel(
   guild: Guild,
   client: BotClient,
   guildConfig: GuildConfigRow | null,

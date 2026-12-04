@@ -9,6 +9,7 @@ import {
   TICKET_PANEL_KEY,
 } from '../commands/admin/ticket.js';
 import { ensureDedicatedMusicChannel } from '../commands/music/channelManager.js';
+import { ensureReviewSubmitChannel } from '../commands/general/review.js';
 import { syncNowPlayingMessage } from '../commands/music/handlers.js';
 import type { BotClient } from '../types/bot.js';
 import { INDRA_COLORS } from '../utils/cardBuilder.js';
@@ -250,8 +251,16 @@ export async function syncPanelFromDashboard(
     });
   }
 
-  // review-panel
-  const channelId = guildConfig?.reviewSubmitChannelId ?? guildConfig?.reviewChannelId;
+  // review-panel: auto-create #⭐ʟᴇᴀᴠᴇ-ᴀ-ʀᴇᴠɪᴇᴡ beside #💬ᴄʟɪᴇɴᴛ-ʀᴇᴠɪᴇᴡ when unmapped
+  let channelId = guildConfig?.reviewSubmitChannelId ?? null;
+  if (!channelId) {
+    const ensured = await ensureReviewSubmitChannel(guild, client, guildConfig ?? null);
+    if (ensured.ok) {
+      channelId = ensured.channelId;
+    } else {
+      channelId = guildConfig?.reviewChannelId ?? null;
+    }
+  }
   if (!channelId) {
     throw new Error('Map either the Leave-Review or Client-Review channel first.');
   }
