@@ -12,15 +12,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
+# 1. Build SANU Discord Bot backend
 COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY tsconfig.json ./
 COPY src ./src
-
+COPY scripts ./scripts
 RUN npm run build && npm prune --omit=dev
+
+# 2. Build SANU Web Control Console (Next.js)
+COPY web/package.json web/package-lock.json ./web/
+RUN cd web && npm ci
+
+COPY web/next.config.ts web/postcss.config.mjs web/tsconfig.json ./web/
+COPY web/src ./web/src
+RUN cd web && npm run build && rm -rf .next/cache
 
 ENV NODE_ENV=production
 ENV ENABLE_HEALTH_SERVER=true
+ENV BOT_INTERNAL_PORT=3000
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "scripts/start-combined.mjs"]

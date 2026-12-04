@@ -15,33 +15,6 @@ services:
         sync: false
       - key: DISCORD_CLIENT_ID
         sync: false
-      - key: DISCORD_GUILD_ID
-        sync: false
-      - key: DATABASE_URL
-        sync: false
-      - key: BOT_OWNER_IDS
-        sync: false
-
-  - type: web
-    name: sanu-dashboard
-    runtime: node
-    plan: free
-    rootDir: web
-    buildCommand: npm ci --include=dev && npm run build
-    startCommand: npm run start:render
-    healthCheckPath: /api/auth/session
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: DASHBOARD_BOT_URL
-        fromService:
-          type: web
-          name: sanu-discord-bot
-          envVarKey: RENDER_EXTERNAL_URL
-      - key: DISCORD_TOKEN
-        sync: false
-      - key: DISCORD_CLIENT_ID
-        sync: false
       - key: DISCORD_CLIENT_SECRET
         sync: false
       - key: DISCORD_GUILD_ID

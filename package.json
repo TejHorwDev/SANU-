@@ -7,6 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
+    "start:all": "node scripts/start-combined.mjs",
     "deploy": "tsx src/deploy-commands.ts",
     "deploy:global": "tsx src/deploy-commands.ts --global",
     "typecheck": "tsc --noEmit",
