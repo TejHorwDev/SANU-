@@ -44,6 +44,7 @@ import {
   type SearchPreviewSession,
 } from '../../utils/musicCards.js';
 import { truncateText } from '../../utils/validation.js';
+import { normalizeDiscordName } from '../../services/guildConfigService.js';
 import { ensureDedicatedMusicChannel, resolveMusicCommandChannelId } from './channelManager.js';
 
 const searchPreviewSessions = new TtlCache<string, SearchPreviewSession>(150_000);
@@ -120,7 +121,7 @@ async function ensureBotCanJoinVoice(
   return null;
 }
 
-export async function ensureVoiceForPlayback(
+export async function validateVoiceForPlayback(
   interaction: ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction,
   player: GuildMusicPlayer,
 ): Promise<{ readonly ok: true; readonly channel: VoiceBasedChannel } | { readonly ok: false; readonly reason: string }> {
@@ -151,15 +152,38 @@ export async function ensureVoiceForPlayback(
     return { ok: false, reason: permError };
   }
 
-  if (!player.isConnected || player.activeVoiceChannelId !== memberVc.id) {
-    await player.connectToVoice(memberVc);
-    if (memberVc.type === ChannelType.GuildStageVoice) {
-      await interaction.guild.members.me?.voice.setSuppressed(false).catch(() => undefined);
-    }
-  }
-
-  player.textChannelId = player.textChannelId ?? interaction.channelId;
   return { ok: true, channel: memberVc };
+}
+
+export async function connectVoiceChannelForPlayback(
+  interaction: ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction,
+  player: GuildMusicPlayer,
+  memberVc: VoiceBasedChannel,
+): Promise<{ readonly ok: true; readonly channel: VoiceBasedChannel } | { readonly ok: false; readonly reason: string }> {
+  try {
+    if (!player.isConnected || player.activeVoiceChannelId !== memberVc.id) {
+      await player.connectToVoice(memberVc);
+      if (memberVc.type === ChannelType.GuildStageVoice) {
+        await interaction.guild?.members.me?.voice.setSuppressed(false).catch(() => undefined);
+      }
+    }
+    player.textChannelId = player.textChannelId ?? interaction.channelId;
+    return { ok: true, channel: memberVc };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : 'Unable to connect to voice channel.',
+    };
+  }
+}
+
+export async function ensureVoiceForPlayback(
+  interaction: ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction,
+  player: GuildMusicPlayer,
+): Promise<{ readonly ok: true; readonly channel: VoiceBasedChannel } | { readonly ok: false; readonly reason: string }> {
+  const check = await validateVoiceForPlayback(interaction, player);
+  if (!check.ok) return check;
+  return connectVoiceChannelForPlayback(interaction, player, check.channel);
 }
 
 export async function ensureMusicChannelAccess(
@@ -169,14 +193,24 @@ export async function ensureMusicChannelAccess(
 ): Promise<boolean> {
   if (!interaction.guild) return false;
 
-  const ensured = await ensureDedicatedMusicChannel(interaction.guild, client).catch(() => null);
-  const dedicatedChannelId =
-    ensured?.channelId ?? (await resolveMusicCommandChannelId(interaction.guild, client));
+  // Ultra-fast cached path: avoid DB/REST calls before deferReply when dedicated channel is already known.
+  let dedicatedChannelId: string | null = null;
+  if (player.textChannelId) {
+    const cachedCh = interaction.guild.channels.cache.get(player.textChannelId);
+    if (cachedCh && cachedCh.isTextBased() && normalizeDiscordName(cachedCh.name) !== 'public chat') {
+      dedicatedChannelId = cachedCh.id;
+    }
+  }
 
-  if (dedicatedChannelId) {
-    player.textChannelId = dedicatedChannelId;
-  } else if (!player.textChannelId) {
-    player.textChannelId = interaction.channelId;
+  if (!dedicatedChannelId) {
+    const ensured = await ensureDedicatedMusicChannel(interaction.guild, client).catch(() => null);
+    dedicatedChannelId =
+      ensured?.channelId ?? (await resolveMusicCommandChannelId(interaction.guild, client));
+    if (dedicatedChannelId) {
+      player.textChannelId = dedicatedChannelId;
+    } else if (!player.textChannelId) {
+      player.textChannelId = interaction.channelId;
+    }
   }
 
   if (
@@ -411,12 +445,12 @@ export async function handlePlayQueryFlow(
 
   await interaction.deferReply();
 
-  const voiceCheck = await ensureVoiceForPlayback(interaction, player);
-  if (!voiceCheck.ok) {
+  const voiceValid = await validateVoiceForPlayback(interaction, player);
+  if (!voiceValid.ok) {
     await interaction.editReply(
       buildMusicNoticeCard({
         title: 'VOICE CHANNEL REQUIRED',
-        description: voiceCheck.reason,
+        description: voiceValid.reason,
         color: INDRA_COLORS.GOLD,
       }),
     );
@@ -426,7 +460,22 @@ export async function handlePlayQueryFlow(
   const randomInfo = resolveRandomQuery(trimmed);
   const effectiveQuery = randomInfo.query;
 
-  const extracted = await extractTracksInfo(effectiveQuery, 100);
+  // Connect voice & resolve track metadata in parallel for sub-second startup!
+  const [voiceConnRes, extracted] = await Promise.all([
+    connectVoiceChannelForPlayback(interaction, player, voiceValid.channel),
+    extractTracksInfo(effectiveQuery, 100),
+  ]);
+
+  if (!voiceConnRes.ok) {
+    await interaction.editReply(
+      buildMusicNoticeCard({
+        title: 'VOICE CONNECTION FAILED',
+        description: voiceConnRes.reason,
+        color: INDRA_COLORS.RED,
+      }),
+    );
+    return;
+  }
   if (extracted.tracks.length === 0) {
     await interaction.editReply(
       buildMusicNoticeCard({

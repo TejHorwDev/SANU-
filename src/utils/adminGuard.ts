@@ -27,21 +27,26 @@ export async function ensureAdminCommand(
     return null;
   }
 
-  let staffRoleIds: string[] = [];
-  if (client.guildConfigService) {
+  // Fast path: owners, guild owner, and Administrators never need a Neon DB round-trip before deferring.
+  const ownerIds = client.env?.BOT_OWNER_IDS ?? [];
+  const quickAccess = checkInteractionAdminAccess(interaction, [], ownerIds);
+  let allowed = quickAccess.allowed;
+  let denialReason = quickAccess.reason;
+
+  if (!allowed && client.guildConfigService) {
     const existing = await client.guildConfigService.getConfig(interaction.guild.id);
-    staffRoleIds = existing?.staffRoleIds ?? [];
+    const fullCheck = checkInteractionAdminAccess(
+      interaction,
+      existing?.staffRoleIds ?? [],
+      ownerIds,
+    );
+    allowed = fullCheck.allowed;
+    denialReason = fullCheck.reason;
   }
 
-  const access = checkInteractionAdminAccess(
-    interaction,
-    staffRoleIds,
-    client.env?.BOT_OWNER_IDS ?? [],
-  );
-
-  if (!access.allowed) {
+  if (!allowed) {
     await interaction.reply({
-      content: access.reason ?? 'Permission denied.',
+      content: denialReason ?? 'Permission denied.',
       flags: MessageFlags.Ephemeral,
     });
     return null;

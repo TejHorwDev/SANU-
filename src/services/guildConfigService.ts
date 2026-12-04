@@ -262,7 +262,7 @@ export function extractGuildEntities(guild: DiscordGuild): {
 }
 
 export class GuildConfigService {
-  private readonly cache = new TtlCache<string, GuildConfigRow | null>(30_000);
+  private readonly cache = new TtlCache<string, GuildConfigRow | null>(300_000);
 
   constructor(private readonly db: BotDatabase) {}
 

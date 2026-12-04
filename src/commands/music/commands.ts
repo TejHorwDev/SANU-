@@ -295,7 +295,6 @@ export const pauseCommand: BotCommand = {
     }
 
     await ctx.player.pause();
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
     await interaction.reply(
       buildMusicNoticeCard({
         title: 'PLAYBACK PAUSED',
@@ -303,6 +302,7 @@ export const pauseCommand: BotCommand = {
         color: INDRA_COLORS.GOLD,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -327,7 +327,6 @@ export const resumeCommand: BotCommand = {
     }
 
     await ctx.player.resume();
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
     await interaction.reply(
       buildMusicNoticeCard({
         title: 'PLAYBACK RESUMED',
@@ -335,6 +334,7 @@ export const resumeCommand: BotCommand = {
         color: INDRA_COLORS.GREEN,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -433,7 +433,6 @@ export const stopCommand: BotCommand = {
     }
 
     await ctx.player.stopAsync(true);
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
     await interaction.reply(
       buildMusicNoticeCard({
         title: 'PLAYBACK STOPPED',
@@ -441,6 +440,7 @@ export const stopCommand: BotCommand = {
         color: INDRA_COLORS.RED,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -462,7 +462,6 @@ export const leaveCommand: BotCommand = {
 
     ctx.player.stop(true, false);
     ctx.player.disconnect();
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
 
     await interaction.reply(
       buildMusicNoticeCard({
@@ -471,6 +470,7 @@ export const leaveCommand: BotCommand = {
         color: INDRA_COLORS.NEUTRAL,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -716,7 +716,6 @@ export const removeCommand: BotCommand = {
       return;
     }
 
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
     await interaction.reply(
       buildMusicNoticeCard({
         title: 'REMOVED FROM QUEUE',
@@ -724,6 +723,7 @@ export const removeCommand: BotCommand = {
         color: INDRA_COLORS.RED,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -744,7 +744,6 @@ export const clearQueueCommand: BotCommand = {
     }
 
     const cleared = ctx.player.clearQueue();
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
     await interaction.reply(
       buildMusicNoticeCard({
         title: 'QUEUE CLEARED',
@@ -752,6 +751,7 @@ export const clearQueueCommand: BotCommand = {
         color: INDRA_COLORS.RED,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -781,7 +781,6 @@ export const volumeCommand: BotCommand = {
 
     const level = interaction.options.getInteger('level', true);
     const applied = ctx.player.setVolume(level);
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
 
     await interaction.reply(
       buildMusicNoticeCard({
@@ -790,6 +789,7 @@ export const volumeCommand: BotCommand = {
         color: INDRA_COLORS.GREEN,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -822,7 +822,6 @@ export const loopCommand: BotCommand = {
 
     const mode = interaction.options.getString('mode', true) as LoopMode;
     ctx.player.setLoopMode(mode);
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
 
     const desc =
       mode === 'track'
@@ -838,6 +837,7 @@ export const loopCommand: BotCommand = {
         color: INDRA_COLORS.CYAN,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -866,7 +866,6 @@ export const shuffleCommand: BotCommand = {
     }
 
     const count = ctx.player.shuffleQueue();
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
     await interaction.reply(
       buildMusicNoticeCard({
         title: 'QUEUE SHUFFLED',
@@ -874,6 +873,7 @@ export const shuffleCommand: BotCommand = {
         color: INDRA_COLORS.GREEN,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -892,7 +892,6 @@ export const twentyFourSevenCommand: BotCommand = {
 
     const explicit = interaction.options.getBoolean('enabled');
     const state = ctx.player.toggle247(explicit ?? undefined);
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
 
     await interaction.reply(
       buildMusicNoticeCard({
@@ -903,6 +902,7 @@ export const twentyFourSevenCommand: BotCommand = {
         color: state ? INDRA_COLORS.GREEN : INDRA_COLORS.NEUTRAL,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 
@@ -921,7 +921,6 @@ export const autoplayCommand: BotCommand = {
 
     const explicit = interaction.options.getBoolean('enabled');
     const state = ctx.player.toggleAutoplay(explicit ?? undefined);
-    await syncNowPlayingMessage(client, ctx.player, 'edit-or-send');
 
     await interaction.reply(
       buildMusicNoticeCard({
@@ -932,6 +931,7 @@ export const autoplayCommand: BotCommand = {
         color: state ? INDRA_COLORS.GREEN : INDRA_COLORS.NEUTRAL,
       }),
     );
+    void syncNowPlayingMessage(client, ctx.player, 'edit-or-send').catch(() => undefined);
   },
 };
 

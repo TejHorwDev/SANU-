@@ -12,14 +12,21 @@ export const clientReadyEvent = defineEvent({
       `Logged in as ${readyClient.user.tag} (${readyClient.user.id}) across ${readyClient.guilds.cache.size} guild(s).`,
     );
 
-    if (!client.guildConfigService) return;
+    if (!client.guildConfigService && !client.musicService) return;
 
-    for (const guild of readyClient.guilds.cache.values()) {
-      try {
-        await ensureDedicatedMusicChannel(guild, client);
-      } catch (err) {
-        logger.warn('MusicChannel', `Startup music channel sync skipped in ${guild.id}`, err);
-      }
-    }
+    await Promise.allSettled(
+      [...readyClient.guilds.cache.values()].map(async (guild) => {
+        if (client.guildConfigService) {
+          try {
+            await ensureDedicatedMusicChannel(guild, client);
+          } catch (err) {
+            logger.warn('MusicChannel', `Startup music channel sync skipped in ${guild.id}`, err);
+          }
+        }
+        if (client.musicService) {
+          await client.musicService.getOrCreatePlayer(guild.id).catch(() => undefined);
+        }
+      }),
+    );
   },
 });

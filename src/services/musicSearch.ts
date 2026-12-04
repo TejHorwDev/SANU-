@@ -253,6 +253,19 @@ export interface ExtractedTrackInfo {
   author: string;
   httpHeaders: Record<string, string> | null;
   source: string;
+  lavalinkEncoded?: string;
+  lavalinkNodeName?: string;
+}
+
+export type LavalinkTrackResolver = (
+  query: string,
+  maxPlaylistItems?: number,
+) => Promise<{ tracks: ExtractedTrackInfo[]; playlistTitle: string | null } | null>;
+
+let lavalinkResolver: LavalinkTrackResolver | null = null;
+
+export function setLavalinkTrackResolver(resolver: LavalinkTrackResolver | null): void {
+  lavalinkResolver = resolver;
 }
 
 const YTM_CLIENT_CONTEXT = {
@@ -750,6 +763,10 @@ export async function extractFlatSearchResults(
   const target = /^https?:\/\//i.test(clean) ? clean : `ytsearch${maxResults}:${clean}`;
   const info = await runYtDlpJson(
     [
+      '--js-runtimes',
+      'node',
+      '--remote-components',
+      'ejs:github',
       '--dump-single-json',
       '--flat-playlist',
       '--no-playlist',
@@ -760,7 +777,7 @@ export async function extractFlatSearchResults(
       'youtube:player_client=tv_samsung,visionos,android,mweb,web',
       target,
     ],
-    12_000,
+    9_000,
   );
   if (!info) {
     return [];
@@ -919,7 +936,7 @@ export async function resolveSpotifyTitle(url: string): Promise<string | null> {
   try {
     const res = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`, {
       headers: { 'User-Agent': BROWSER_UA },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { title?: string };
@@ -930,22 +947,23 @@ export async function resolveSpotifyTitle(url: string): Promise<string | null> {
 }
 
 export async function resolveYouTubeTitleOembed(url: string): Promise<string | null> {
-  for (const endpoint of [
-    `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
-    `https://noembed.com/embed?url=${encodeURIComponent(url)}`,
-  ]) {
-    try {
+  const results = await Promise.allSettled(
+    [
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
+      `https://noembed.com/embed?url=${encodeURIComponent(url)}`,
+    ].map(async (endpoint) => {
       const res = await fetch(endpoint, {
         headers: { 'User-Agent': BROWSER_UA },
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(2500),
       });
-      if (!res.ok) continue;
+      if (!res.ok) return null;
       const data = (await res.json()) as { title?: string; author_name?: string };
-      if (data.title) {
-        return `${data.title} ${data.author_name ?? ''}`.trim();
-      }
-    } catch {
-      // Try next oEmbed endpoint.
+      return data.title ? `${data.title} ${data.author_name ?? ''}`.trim() : null;
+    }),
+  );
+  for (const r of results) {
+    if (r.status === 'fulfilled' && r.value) {
+      return r.value;
     }
   }
   return null;
@@ -956,28 +974,33 @@ async function tryYtDlpSingleExtract(
   playerClients: string,
   formatSelector = 'bestaudio/bestaudio*/best',
   defaultSearch = 'ytsearch',
+  timeoutMs = 10_000,
 ): Promise<ExtractedTrackInfo | null> {
-  const info = await runYtDlpJson(
-    [
-      '--dump-single-json',
-      '--no-playlist',
-      '--quiet',
-      '--no-warnings',
-      '--no-check-certificate',
-      '--socket-timeout',
-      '5',
-      '--retries',
-      '1',
-      '--default-search',
-      defaultSearch,
-      '-f',
-      formatSelector,
-      '--extractor-args',
-      `youtube:player_client=${playerClients}`,
-      target,
-    ],
-    18_000,
-  );
+  const args = [
+    '--js-runtimes',
+    'node',
+    '--remote-components',
+    'ejs:github',
+    '--dump-single-json',
+    '--no-playlist',
+    '--quiet',
+    '--no-warnings',
+    '--no-check-certificate',
+    '--socket-timeout',
+    '4',
+    '--retries',
+    '1',
+    '--default-search',
+    defaultSearch,
+    '-f',
+    formatSelector,
+  ];
+  if (defaultSearch !== 'scsearch') {
+    args.push('--extractor-args', `youtube:player_client=${playerClients}`);
+  }
+  args.push(target);
+
+  const info = await runYtDlpJson(args, timeoutMs);
 
   if (!info) return null;
   const entry = Array.isArray(info.entries) ? info.entries[0] : info;
@@ -996,11 +1019,28 @@ async function tryYtDlpSingleExtract(
 }
 
 /**
- * 4-tier resilient single-track audio stream extractor matching SNOW CHEATS.
+ * Multi-engine track resolver: Lavalink v4 primary (<1s) + fast Node-enabled yt-dlp & SoundCloud fallback.
  */
-export async function extractTrackInfo(query: string): Promise<ExtractedTrackInfo | null> {
-  let searchTerm = query.trim();
+export async function extractTrackInfo(
+  query: string,
+  options?: { skipLavalink?: boolean },
+): Promise<ExtractedTrackInfo | null> {
+  const rawTrimmed = query.trim();
+  if (!rawTrimmed) return null;
 
+  // Tier 0: Fast Lavalink v4 resolution (zero local yt-dlp/CPU, datacenter IP immune)
+  if (!options?.skipLavalink && lavalinkResolver) {
+    try {
+      const lavaRes = await lavalinkResolver(rawTrimmed, 1);
+      if (lavaRes?.tracks[0]) {
+        return lavaRes.tracks[0];
+      }
+    } catch (err) {
+      logger.debug('Music', `Lavalink resolve fallback for "${rawTrimmed}": ${err}`);
+    }
+  }
+
+  let searchTerm = rawTrimmed;
   if (searchTerm.includes('open.spotify.com/track')) {
     const resolved = await resolveSpotifyTitle(searchTerm);
     if (resolved) {
@@ -1017,57 +1057,55 @@ export async function extractTrackInfo(query: string): Promise<ExtractedTrackInf
     }
   }
 
-  // Tier 1: Primary yt-dlp clients
+  // Tier 1: Fast primary yt-dlp with Node JS runtime
   let track = await tryYtDlpSingleExtract(
     searchTerm,
-    'tv_samsung,visionos,android,mweb,web',
+    'tv_samsung,android_vr,visionos,android,mweb,web',
     'bestaudio/bestaudio*/best',
+    'ytsearch',
+    10_000,
   );
   if (track) return track;
 
-  // Tier 2: Mobile / embedded clients
-  track = await tryYtDlpSingleExtract(
-    searchTerm,
-    'ios,android,mweb,tv_embedded',
-    'bestaudio/best',
-  );
-  if (track) return track;
-
-  // Tier 3: oEmbed title recovery if direct URL was blocked
+  // Tier 2: Resolve title cleanly for SoundCloud + YTM alternate race (never hangs 72s on blocked IPs)
   const isYtUrl = searchTerm.includes('youtube.com/watch') || searchTerm.includes('youtu.be/');
+  let fallbackQuery = searchTerm.replace(/https?:\/\/\S+/g, '').trim();
   if (isYtUrl) {
     const oembedTitle = await resolveYouTubeTitleOembed(searchTerm);
     if (oembedTitle) {
-      const hits = await searchYouTubeSongs(oembedTitle, 1);
-      if (hits[0]?.url) {
-        track = await tryYtDlpSingleExtract(hits[0].url, 'tv_samsung,visionos,android,mweb,web');
-        if (track) return track;
-      }
-      track = await tryYtDlpSingleExtract(
-        `ytsearch1:${oembedTitle} audio`,
-        'ios,android,mweb,tv_embedded',
-        'bestaudio/best',
-      );
-      if (track) return track;
+      fallbackQuery = oembedTitle;
     }
   }
-
-  // Tier 4: SoundCloud fallback
-  let cleanSearch = searchTerm.replace(/https?:\/\/\S+/g, '').trim();
-  if (!cleanSearch && isYtUrl) {
-    cleanSearch = (await resolveYouTubeTitleOembed(searchTerm)) ?? '';
+  if (!fallbackQuery) {
+    fallbackQuery = rawTrimmed.replace(/https?:\/\/\S+/g, '').trim();
   }
-  if (cleanSearch) {
-    track = await tryYtDlpSingleExtract(
-      `scsearch1:${cleanSearch}`,
+
+  if (fallbackQuery) {
+    const scFallbackPromise = tryYtDlpSingleExtract(
+      `scsearch1:${fallbackQuery}`,
       'web',
       'bestaudio/best',
       'scsearch',
+      8_000,
     );
+    const ytAltPromise = (async () => {
+      const hits = await searchYouTubeSongs(fallbackQuery, 1);
+      const targetUrl = hits[0]?.url || `ytsearch1:${fallbackQuery} audio`;
+      return tryYtDlpSingleExtract(
+        targetUrl,
+        'ios,android,mweb,tv_embedded',
+        'bestaudio/best',
+        'ytsearch',
+        8_000,
+      );
+    })();
+
+    const [ytAlt, scFallback] = await Promise.all([ytAltPromise, scFallbackPromise]);
+    track = ytAlt ?? scFallback;
     if (track) return track;
   }
 
-  logger.error('Music', `Could not extract audio for "${query}" across all 4 tiers.`);
+  logger.error('Music', `Could not extract audio for "${query}" across all extraction tiers.`);
   return null;
 }
 
@@ -1076,6 +1114,21 @@ export async function extractTracksInfo(
   maxPlaylistItems = 50,
 ): Promise<{ tracks: ExtractedTrackInfo[]; playlistTitle: string | null }> {
   let cleanQ = query.trim();
+  if (!cleanQ) {
+    return { tracks: [], playlistTitle: null };
+  }
+
+  // Tier 0: Fast Lavalink v4 extraction (supports YouTube, YTM, Spotify, SoundCloud & full playlists in ~0.8s)
+  if (lavalinkResolver) {
+    try {
+      const lavaRes = await lavalinkResolver(cleanQ, maxPlaylistItems);
+      if (lavaRes && lavaRes.tracks.length > 0) {
+        return lavaRes;
+      }
+    } catch (err) {
+      logger.debug('Music', `Lavalink extractTracks fallback for "${cleanQ}": ${err}`);
+    }
+  }
 
   const isYtPlaylist =
     cleanQ.includes('youtube.com/playlist') ||
@@ -1084,6 +1137,10 @@ export async function extractTracksInfo(
   if (isYtPlaylist) {
     const info = await runYtDlpJson(
       [
+        '--js-runtimes',
+        'node',
+        '--remote-components',
+        'ejs:github',
         '--dump-single-json',
         '--flat-playlist',
         '--yes-playlist',
@@ -1092,7 +1149,7 @@ export async function extractTracksInfo(
         '--no-check-certificate',
         cleanQ,
       ],
-      18_000,
+      12_000,
     );
     if (info && Array.isArray(info.entries) && info.entries.length > 0) {
       const plTitle = info.title || 'YouTube Playlist';
@@ -1137,16 +1194,24 @@ export async function extractTracksInfo(
 
 export async function resolveDeferredStream(
   track: ExtractedTrackInfo,
+  options?: { skipLavalink?: boolean },
 ): Promise<boolean> {
-  if (track.streamUrl) {
+  if (!options?.skipLavalink && (track.streamUrl || track.lavalinkEncoded)) {
     return true;
   }
-  const fresh = await extractTrackInfo(track.webpageUrl);
-  if (!fresh || !fresh.streamUrl) {
+  if (options?.skipLavalink && track.streamUrl && !track.lavalinkEncoded) {
+    return true;
+  }
+  const fresh = await extractTrackInfo(track.webpageUrl, {
+    skipLavalink: options?.skipLavalink,
+  });
+  if (!fresh || (!fresh.streamUrl && !fresh.lavalinkEncoded)) {
     return false;
   }
   track.streamUrl = fresh.streamUrl;
   track.httpHeaders = fresh.httpHeaders;
+  if (fresh.lavalinkEncoded) track.lavalinkEncoded = fresh.lavalinkEncoded;
+  if (fresh.lavalinkNodeName) track.lavalinkNodeName = fresh.lavalinkNodeName;
   if (!track.thumbnail && fresh.thumbnail) track.thumbnail = fresh.thumbnail;
   if (track.duration <= 0 && fresh.duration > 0) track.duration = fresh.duration;
   if (track.author === 'Unknown Artist' && fresh.author) track.author = fresh.author;

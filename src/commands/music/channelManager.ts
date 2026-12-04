@@ -2,6 +2,7 @@ import {
   ChannelType,
   PermissionFlagsBits,
   type Guild,
+  type GuildBasedChannel,
   type OverwriteResolvable,
   type TextChannel,
 } from 'discord.js';
@@ -48,7 +49,9 @@ export async function ensureDedicatedMusicChannel(
 
   const config = guildConfig ?? (await client.guildConfigService.getConfig(guild.id));
   if (config?.musicTextChannelId) {
-    const mapped = await guild.channels.fetch(config.musicTextChannelId).catch(() => null);
+    const mapped =
+      guild.channels.cache.get(config.musicTextChannelId) ??
+      (await guild.channels.fetch(config.musicTextChannelId).catch(() => null));
     if (
       mapped &&
       mapped.isTextBased() &&
@@ -58,24 +61,29 @@ export async function ensureDedicatedMusicChannel(
     }
   }
 
-  if (typeof guild.channels?.fetch !== 'function') {
-    return { ok: false, channelId: config?.musicTextChannelId ?? null, autoCreated: false };
+  const findDedicatedChannel = (list: ReadonlyArray<GuildBasedChannel | null>) =>
+    list.find(
+      (ch): ch is GuildBasedChannel =>
+        Boolean(ch) &&
+        ch!.isTextBased() &&
+        (ch!.type === ChannelType.GuildText || ch!.type === ChannelType.GuildAnnouncement) &&
+        DEDICATED_MUSIC_ALIASES.has(normalizeDiscordName(ch!.name)),
+    );
+
+  let channelList: Array<GuildBasedChannel | null> = [...(guild.channels?.cache?.values?.() ?? [])];
+  let existingDedicated = findDedicatedChannel(channelList);
+
+  if (!existingDedicated && typeof guild.channels?.fetch === 'function') {
+    const allChannels = await guild.channels.fetch().catch(() => null);
+    if (allChannels) {
+      channelList = [...allChannels.values()];
+      existingDedicated = findDedicatedChannel(channelList);
+    }
   }
 
-  const allChannels = await guild.channels.fetch().catch(() => null);
-  if (!allChannels) {
+  if (channelList.length === 0) {
     return { ok: false, channelId: config?.musicTextChannelId ?? null, autoCreated: false };
   }
-  const channelList = [...allChannels.values()];
-
-  // Prefer any existing dedicated music channel before creating a fresh one.
-  const existingDedicated = channelList.find(
-    (ch) =>
-      Boolean(ch) &&
-      ch!.isTextBased() &&
-      (ch!.type === ChannelType.GuildText || ch!.type === ChannelType.GuildAnnouncement) &&
-      DEDICATED_MUSIC_ALIASES.has(normalizeDiscordName(ch!.name)),
-  );
 
   if (existingDedicated) {
     await client.guildConfigService.setChannelSlot(guild.id, 'music_text', existingDedicated.id);

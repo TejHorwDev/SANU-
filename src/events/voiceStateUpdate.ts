@@ -17,6 +17,9 @@ export const voiceStateUpdateEvent = defineEvent({
     // Bot itself was disconnected or moved channels externally.
     if (botUserId && memberId === botUserId) {
       if (oldState.channelId && !newState.channelId) {
+        if (player.isSwitchingVoice) {
+          return;
+        }
         logger.info('MusicVoice', `Bot externally disconnected from voice in guild ${guild.id}`);
         client.musicService.destroyGuildPlayer(guild.id);
         return;

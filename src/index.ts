@@ -79,6 +79,7 @@ async function bootstrap(): Promise<void> {
   }
 
   client.musicService = new MusicService(client.db, client);
+  client.musicService.initLavalink();
   attachMusicServiceHooks(client, client.musicService);
 
   client.on(Events.Error, (error) => {

@@ -25,9 +25,16 @@ import {
   formatDurationSeconds,
   resolveDeferredStream,
   searchYouTubeSongs,
+  setLavalinkTrackResolver,
   type ExtractedTrackInfo,
   type FilterKey,
 } from './musicSearch.js';
+import {
+  canAttachShoukakuToClient,
+  LavalinkService,
+  parseLavalinkNodesFromEnv,
+} from './lavalinkService.js';
+import type { Player as LavalinkPlayer } from 'shoukaku';
 
 export type LoopMode = 'off' | 'track' | 'queue';
 export type MusicCardStyle = 'native' | 'canvas_png' | 'canvas_gif';
@@ -56,6 +63,8 @@ export class MusicTrack {
   requesterTag: string;
   httpHeaders: Record<string, string> | null;
   source: string;
+  lavalinkEncoded: string | null;
+  lavalinkNodeName: string | null;
 
   startedAt: number | null = null;
   pausedAt: number | null = null;
@@ -73,6 +82,8 @@ export class MusicTrack {
     requesterTag: string;
     httpHeaders: Record<string, string> | null;
     source?: string;
+    lavalinkEncoded?: string | null;
+    lavalinkNodeName?: string | null;
   }) {
     this.title = params.title || 'Unknown Track';
     this.url = params.url;
@@ -84,6 +95,8 @@ export class MusicTrack {
     this.requesterTag = params.requesterTag;
     this.httpHeaders = params.httpHeaders ?? null;
     this.source = params.source || 'ytdlp';
+    this.lavalinkEncoded = params.lavalinkEncoded ?? null;
+    this.lavalinkNodeName = params.lavalinkNodeName ?? null;
   }
 
   static fromExtracted(
@@ -101,6 +114,8 @@ export class MusicTrack {
       requesterTag: requester.tag,
       httpHeaders: info.httpHeaders,
       source: info.source,
+      lavalinkEncoded: info.lavalinkEncoded ?? null,
+      lavalinkNodeName: info.lavalinkNodeName ?? null,
     });
   }
 
@@ -116,6 +131,8 @@ export class MusicTrack {
       requesterTag: this.requesterTag,
       httpHeaders: this.httpHeaders ? { ...this.httpHeaders } : null,
       source: this.source,
+      lavalinkEncoded: this.lavalinkEncoded,
+      lavalinkNodeName: this.lavalinkNodeName,
     });
   }
 
@@ -251,12 +268,20 @@ export class GuildMusicPlayer {
   cardAnimated = false;
   cardStyle: MusicCardStyle = 'native';
   enforceMusicChannel = true;
+  isSwitchingVoice = false;
 
   private readonly audioPlayer: AudioPlayer;
   private voiceConnection: VoiceConnection | null = null;
+  private lastVoiceChannel: VoiceBasedChannel | null = null;
   private activeProcess: ChildProcessByStdio<null, Readable, Readable> | null = null;
   private activeBridge: PassThrough | null = null;
   private activeResource: AudioResource<{ track: MusicTrack; generation: number }> | null = null;
+
+  private activeBackend: 'lavalink' | 'local' = 'local';
+  private lavalinkBoundPlayer: LavalinkPlayer | null = null;
+  private lavalinkPlaying = false;
+  private lavalinkPaused = false;
+  private daveFallbackForced = false;
 
   private playGeneration = 0;
   private streamRetriedForTrack = false;
@@ -270,15 +295,18 @@ export class GuildMusicPlayer {
 
   private readonly getHooks: () => MusicUiHooks;
   private readonly persistSettings: (patch: MusicSettingsPatch) => Promise<void>;
+  private readonly getLavalink: () => LavalinkService | null;
 
   constructor(
     guildId: string,
     getHooks: () => MusicUiHooks,
     persistSettings: (patch: MusicSettingsPatch) => Promise<void>,
+    getLavalink: () => LavalinkService | null = () => null,
   ) {
     this.guildId = guildId;
     this.getHooks = getHooks;
     this.persistSettings = persistSettings;
+    this.getLavalink = getLavalink;
 
     this.audioPlayer = createAudioPlayer({
       behaviors: {
@@ -319,19 +347,29 @@ export class GuildMusicPlayer {
   }
 
   get isPlaying(): boolean {
-    return this.current !== null && this.audioPlayer.state.status === AudioPlayerStatus.Playing;
+    if (this.current === null) return false;
+    if (this.activeBackend === 'lavalink') {
+      return this.lavalinkPlaying && !this.lavalinkPaused;
+    }
+    return this.audioPlayer.state.status === AudioPlayerStatus.Playing;
   }
 
   get isPaused(): boolean {
+    if (this.current === null) return false;
+    if (this.activeBackend === 'lavalink') {
+      return this.lavalinkPaused || this.current.pausedAt !== null;
+    }
     return (
-      this.current !== null &&
-      (this.audioPlayer.state.status === AudioPlayerStatus.Paused ||
-        this.audioPlayer.state.status === AudioPlayerStatus.AutoPaused ||
-        this.current.pausedAt !== null)
+      this.audioPlayer.state.status === AudioPlayerStatus.Paused ||
+      this.audioPlayer.state.status === AudioPlayerStatus.AutoPaused ||
+      this.current.pausedAt !== null
     );
   }
 
   get isConnected(): boolean {
+    if (this.getLavalink()?.isVoiceConnected(this.guildId)) {
+      return true;
+    }
     return (
       this.voiceConnection !== null &&
       this.voiceConnection.state.status !== VoiceConnectionStatus.Destroyed &&
@@ -340,7 +378,8 @@ export class GuildMusicPlayer {
   }
 
   get activeVoiceChannelId(): string | null {
-    return this.voiceConnection?.joinConfig.channelId ?? this.voiceChannelId;
+    const lavaChannel = this.getLavalink()?.getConnectedChannelId(this.guildId);
+    return lavaChannel ?? this.voiceConnection?.joinConfig.channelId ?? this.voiceChannelId;
   }
 
   private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
@@ -391,12 +430,101 @@ export class GuildMusicPlayer {
 
   private stopPlayerAndProcess(): void {
     this.playGeneration += 1;
+    this.lavalinkPlaying = false;
+    this.lavalinkPaused = false;
+    if (this.activeBackend === 'lavalink') {
+      const lavaPlayer = this.getLavalink()?.getPlayer(this.guildId);
+      if (lavaPlayer) {
+        void lavaPlayer.stopTrack().catch(() => undefined);
+      }
+    }
     try {
       this.audioPlayer.stop(true);
     } catch {
       // Ignore stop error.
     }
     this.killActiveProcess();
+  }
+
+  private unbindLavalinkPlayer(): void {
+    if (!this.lavalinkBoundPlayer) return;
+    this.lavalinkBoundPlayer.removeAllListeners();
+    this.lavalinkBoundPlayer = null;
+  }
+
+  private bindLavalinkPlayer(lavaPlayer: LavalinkPlayer): void {
+    if (this.lavalinkBoundPlayer === lavaPlayer) {
+      return;
+    }
+    this.unbindLavalinkPlayer();
+    this.lavalinkBoundPlayer = lavaPlayer;
+
+    lavaPlayer.on('start', () => {
+      if (this.destroyed || this.activeBackend !== 'lavalink') return;
+      this.lavalinkPlaying = true;
+    });
+
+    lavaPlayer.on('end', (ev) => {
+      if (this.destroyed || this.activeBackend !== 'lavalink') return;
+      if (ev.reason === 'replaced' || ev.reason === 'stopped') {
+        return;
+      }
+      this.lavalinkPlaying = false;
+      this.lavalinkPaused = false;
+      const hadError = ev.reason === 'loadFailed' || this.lastProcessFailed;
+      void this.handlePlaybackEnded(this.playGeneration, hadError);
+    });
+
+    lavaPlayer.on('exception', (ev) => {
+      if (this.destroyed || this.activeBackend !== 'lavalink') return;
+      const genAtErr = this.playGeneration;
+      this.lastProcessFailed = true;
+      this.lavalinkPlaying = false;
+      logger.warn(
+        'MusicLavalink',
+        `Track exception in guild ${this.guildId}: ${ev.exception?.message ?? 'unknown error'}`,
+      );
+      const timer = setTimeout(() => {
+        if (!this.destroyed && this.playGeneration === genAtErr && this.current) {
+          void this.handlePlaybackEnded(genAtErr, true);
+        }
+      }, 600);
+      timer.unref?.();
+    });
+
+    lavaPlayer.on('stuck', () => {
+      if (this.destroyed || this.activeBackend !== 'lavalink') return;
+      this.lastProcessFailed = true;
+      this.lavalinkPlaying = false;
+      void this.handlePlaybackEnded(this.playGeneration, true);
+    });
+
+    lavaPlayer.on('closed', (ev) => {
+      if (this.destroyed || this.activeBackend !== 'lavalink') return;
+      if (ev.code === 4017) {
+        logger.warn(
+          'MusicLavalink',
+          `Discord Voice closed with 4017 (DAVE E2EE required) in guild ${this.guildId}; switching to @discordjs/voice fallback.`,
+        );
+        this.daveFallbackForced = true;
+        this.lastProcessFailed = true;
+        this.lavalinkPlaying = false;
+        this.activeBackend = 'local';
+        void this.getLavalink()?.leaveVoice(this.guildId);
+        this.unbindLavalinkPlayer();
+        if (this.current) {
+          void this.handlePlaybackEnded(this.playGeneration, true);
+        }
+        return;
+      }
+
+      if (ev.byRemote && (ev.code === 4014 || ev.code === 4004 || ev.code === 4006)) {
+        logger.info('MusicLavalink', `Voice gateway closed remotely (${ev.code}) in guild ${this.guildId}`);
+        this.lavalinkPlaying = false;
+        this.stop(true, false);
+        this.disconnect();
+      }
+    });
   }
 
   cancelIdleTimer(): void {
@@ -447,11 +575,7 @@ export class GuildMusicPlayer {
     this.emptyChannelTimer.unref?.();
   }
 
-  async connectToVoice(channel: VoiceBasedChannel): Promise<VoiceConnection> {
-    this.destroyed = false;
-    this.voiceChannelId = channel.id;
-    this.cancelIdleTimer();
-
+  private async connectLocalFallbackVoice(channel: VoiceBasedChannel): Promise<VoiceConnection> {
     const existing = getVoiceConnection(channel.guild.id);
     if (
       existing &&
@@ -511,12 +635,59 @@ export class GuildMusicPlayer {
       );
     }
 
-    void this.persistSettings({
-      voiceChannelId: channel.id,
-      textChannelId: this.textChannelId,
-    });
-
     return connection;
+  }
+
+  async connectToVoice(channel: VoiceBasedChannel): Promise<VoiceConnection | null> {
+    this.destroyed = false;
+    if (this.voiceChannelId !== channel.id) {
+      this.daveFallbackForced = false;
+    }
+    this.voiceChannelId = channel.id;
+    this.lastVoiceChannel = channel;
+    this.cancelIdleTimer();
+    this.isSwitchingVoice = true;
+
+    try {
+      const lava = this.getLavalink();
+      if (!this.daveFallbackForced && lava?.hasReadyNode()) {
+        const orphanedLocal = getVoiceConnection(channel.guild.id);
+        if (orphanedLocal && orphanedLocal.state.status !== VoiceConnectionStatus.Destroyed) {
+          orphanedLocal.destroy();
+          if (this.voiceConnection === orphanedLocal) {
+            this.voiceConnection = null;
+          }
+        }
+
+        try {
+          const shardId = channel.guild.shardId ?? 0;
+          const lavaPlayer = await lava.joinVoice(channel.guild.id, shardId, channel.id);
+          this.bindLavalinkPlayer(lavaPlayer);
+          this.activeBackend = 'lavalink';
+          void this.persistSettings({
+            voiceChannelId: channel.id,
+            textChannelId: this.textChannelId,
+          });
+          return null;
+        } catch (err) {
+          logger.warn(
+            'MusicLavalink',
+            `Lavalink voice join failed in guild ${this.guildId}; falling back to @discordjs/voice.`,
+            err,
+          );
+        }
+      }
+
+      this.activeBackend = 'local';
+      const connection = await this.connectLocalFallbackVoice(channel);
+      void this.persistSettings({
+        voiceChannelId: channel.id,
+        textChannelId: this.textChannelId,
+      });
+      return connection;
+    } finally {
+      this.isSwitchingVoice = false;
+    }
   }
 
   disconnect(): void {
@@ -524,6 +695,16 @@ export class GuildMusicPlayer {
     this.cancelEmptyChannelTimer();
     this.stopPlayerAndProcess();
     this.current = null;
+    this.lavalinkPlaying = false;
+    this.lavalinkPaused = false;
+
+    const lava = this.getLavalink();
+    if (lava) {
+      void lava.leaveVoice(this.guildId);
+    }
+    this.unbindLavalinkPlayer();
+    this.activeBackend = 'local';
+
     if (this.voiceConnection) {
       try {
         if (this.voiceConnection.state.status !== VoiceConnectionStatus.Destroyed) {
@@ -568,6 +749,14 @@ export class GuildMusicPlayer {
   async pause(): Promise<boolean> {
     return this.runSerialized(async () => {
       if (!this.current || this.isPaused) return false;
+      if (this.activeBackend === 'lavalink') {
+        const lp = this.getLavalink()?.getPlayer(this.guildId);
+        if (!lp) return false;
+        await lp.setPaused(true);
+        this.lavalinkPaused = true;
+        this.current.markPaused();
+        return true;
+      }
       const ok = this.audioPlayer.pause();
       if (ok) {
         this.current.markPaused();
@@ -579,6 +768,14 @@ export class GuildMusicPlayer {
   async resume(): Promise<boolean> {
     return this.runSerialized(async () => {
       if (!this.current || !this.isPaused) return false;
+      if (this.activeBackend === 'lavalink') {
+        const lp = this.getLavalink()?.getPlayer(this.guildId);
+        if (!lp) return false;
+        await lp.setPaused(false);
+        this.lavalinkPaused = false;
+        this.current.markResumed();
+        return true;
+      }
       const ok = this.audioPlayer.unpause();
       if (ok) {
         this.current.markResumed();
@@ -651,6 +848,18 @@ export class GuildMusicPlayer {
         this.current.duration > 0 ? Math.min(Math.floor(seconds), Math.max(0, this.current.duration - 1)) : Math.floor(seconds),
       );
       const track = this.current;
+      if (this.activeBackend === 'lavalink') {
+        const lp = this.getLavalink()?.getPlayer(this.guildId);
+        if (lp) {
+          const wasPaused = this.isPaused;
+          await lp.seekTo(clamped * 1000);
+          track.resetPlaybackTiming(clamped);
+          if (wasPaused) {
+            track.markPaused();
+          }
+          return true;
+        }
+      }
       this.stopPlayerAndProcess();
       return this.startTrackInternal(track, clamped, true);
     });
@@ -663,6 +872,35 @@ export class GuildMusicPlayer {
 
       if (!this.current) {
         return true;
+      }
+      if (this.activeBackend === 'lavalink') {
+        const lava = this.getLavalink();
+        const lp = lava?.getPlayer(this.guildId);
+        if (lava && lp) {
+          const prevNode = lp.node.name;
+          const applied = await lava.applyFilterToPlayer(lp, filterKey).catch(() => false);
+          if (applied) {
+            if (lp.node.name !== prevNode && this.current.lavalinkNodeName !== lp.node.name) {
+              const elapsedMs = Math.max(0, this.current.getElapsed() * 1000);
+              const reResolved = await lava
+                .resolveTracks(this.current.url || `${this.current.title} ${this.current.author}`, 1, lp.node.name)
+                .catch(() => null);
+              if (reResolved?.tracks[0]?.lavalinkEncoded) {
+                this.current.lavalinkEncoded = reResolved.tracks[0].lavalinkEncoded;
+                this.current.lavalinkNodeName = reResolved.tracks[0].lavalinkNodeName ?? lp.node.name;
+                await lp
+                  .playTrack({
+                    track: { encoded: this.current.lavalinkEncoded },
+                    position: elapsedMs,
+                    volume: this.volumePercent,
+                  })
+                  .catch(() => undefined);
+                await lava.applyFilterToPlayer(lp, filterKey).catch(() => false);
+              }
+            }
+            return true;
+          }
+        }
       }
       const wasPaused = this.isPaused;
       const elapsed = this.current.getElapsed();
@@ -680,6 +918,12 @@ export class GuildMusicPlayer {
   setVolume(percent: number): number {
     const clamped = Math.min(MAX_VOLUME_PERCENT, Math.max(MIN_VOLUME_PERCENT, Math.round(percent)));
     this.volumePercent = clamped;
+    if (this.activeBackend === 'lavalink') {
+      const lp = this.getLavalink()?.getPlayer(this.guildId);
+      if (lp) {
+        void lp.setGlobalVolume(clamped).catch(() => undefined);
+      }
+    }
     this.activeResource?.volume?.setVolume(this.volumeRatio);
     void this.persistSettings({ defaultVolume: clamped });
     return clamped;
@@ -811,8 +1055,62 @@ export class GuildMusicPlayer {
       if ((hadError || this.lastProcessFailed) && finished && !this.streamRetriedForTrack && finished.url) {
         this.lastProcessFailed = false;
         this.streamRetriedForTrack = true;
-        finished.streamUrl = '';
         const resumeAt = Math.max(0, finished.getElapsed());
+
+        const lava = this.getLavalink();
+        if (this.activeBackend === 'lavalink' && !this.daveFallbackForced && lava?.hasReadyNode()) {
+          const lp = lava.getPlayer(this.guildId);
+          const currentNodeName = lp?.node.name;
+          const altNode = lava.getConnectedNodes().find((n) => n.name !== currentNodeName);
+          if (altNode && lp) {
+            logger.info(
+              'MusicLavalink',
+              `Failing over "${finished.title}" to backup node "${altNode.name}" in guild ${this.guildId}`,
+            );
+            const moved = await lp.move(altNode.name).catch(() => false);
+            const reResolved = await lava
+              .resolveTracks(finished.url || `${finished.title} ${finished.author}`, 1, altNode.name)
+              .catch(() => null);
+            if (moved && reResolved?.tracks[0]?.lavalinkEncoded) {
+              finished.lavalinkEncoded = reResolved.tracks[0].lavalinkEncoded;
+              finished.lavalinkNodeName = altNode.name;
+              const ok = await this.startTrackInternal(finished, resumeAt, true, true);
+              if (ok) return;
+            }
+          }
+
+          // Lavalink exhausted or failed -> seamless local @discordjs/voice + FFmpeg fallback
+          if (this.lastVoiceChannel) {
+            logger.warn(
+              'MusicLavalink',
+              `Switching "${finished.title}" to local FFmpeg fallback in guild ${this.guildId}`,
+            );
+            this.isSwitchingVoice = true;
+            try {
+              this.activeBackend = 'local';
+              await lava.leaveVoice(this.guildId);
+              this.unbindLavalinkPlayer();
+              await this.connectLocalFallbackVoice(this.lastVoiceChannel).catch(() => undefined);
+            } finally {
+              this.isSwitchingVoice = false;
+            }
+          }
+        } else if (
+          this.activeBackend === 'local' &&
+          this.daveFallbackForced &&
+          this.lastVoiceChannel &&
+          (!this.voiceConnection || this.voiceConnection.state.status === VoiceConnectionStatus.Destroyed)
+        ) {
+          this.isSwitchingVoice = true;
+          try {
+            await this.connectLocalFallbackVoice(this.lastVoiceChannel).catch(() => undefined);
+          } finally {
+            this.isSwitchingVoice = false;
+          }
+        }
+
+        finished.streamUrl = '';
+        finished.lavalinkEncoded = null;
         logger.info('MusicPlayer', `Retrying stream extraction for "${finished.title}" at ${resumeAt}s`);
         const resolved = await this.resolveTrackStream(finished);
         if (resolved && !this.destroyed) {
@@ -870,21 +1168,35 @@ export class GuildMusicPlayer {
   }
 
   private async resolveTrackStream(track: MusicTrack): Promise<boolean> {
-    if (track.streamUrl) return true;
+    if (this.activeBackend === 'lavalink' && track.lavalinkEncoded) {
+      return true;
+    }
+    if (this.activeBackend === 'local' && track.streamUrl && !track.lavalinkEncoded) {
+      return true;
+    }
     const temp: ExtractedTrackInfo = {
       title: track.title,
       webpageUrl: track.url,
-      streamUrl: track.streamUrl,
+      streamUrl: track.lavalinkEncoded ? '' : track.streamUrl,
       duration: track.duration,
       thumbnail: track.thumbnail,
       author: track.author,
       httpHeaders: track.httpHeaders,
       source: track.source,
     };
-    const ok = await resolveDeferredStream(temp);
+    const ok = await resolveDeferredStream(temp, {
+      skipLavalink: this.activeBackend === 'local',
+    });
     if (!ok) return false;
     track.streamUrl = temp.streamUrl;
     track.httpHeaders = temp.httpHeaders;
+    if (this.activeBackend === 'local') {
+      track.lavalinkEncoded = null;
+      track.lavalinkNodeName = null;
+    } else {
+      if (temp.lavalinkEncoded) track.lavalinkEncoded = temp.lavalinkEncoded;
+      if (temp.lavalinkNodeName) track.lavalinkNodeName = temp.lavalinkNodeName;
+    }
     if (!track.thumbnail && temp.thumbnail) track.thumbnail = temp.thumbnail;
     if (track.duration <= 0 && temp.duration > 0) track.duration = temp.duration;
     if (track.author === 'Unknown Artist' && temp.author) track.author = temp.author;
@@ -919,7 +1231,103 @@ export class GuildMusicPlayer {
   ): Promise<boolean> {
     if (this.destroyed) return false;
 
-    if (!track.streamUrl) {
+    const lava = this.getLavalink();
+    if (this.activeBackend === 'lavalink' && !this.daveFallbackForced && lava?.hasReadyNode()) {
+      let lavaPlayer = lava.getPlayer(this.guildId);
+      if (!lavaPlayer && this.lastVoiceChannel) {
+        try {
+          lavaPlayer = await lava.joinVoice(
+            this.lastVoiceChannel.guild.id,
+            this.lastVoiceChannel.guild.shardId ?? 0,
+            this.lastVoiceChannel.id,
+          );
+          this.bindLavalinkPlayer(lavaPlayer);
+        } catch (err) {
+          logger.warn('MusicLavalink', `Voice join during startTrackInternal failed: ${err}`);
+        }
+      }
+
+      if (lavaPlayer) {
+        this.bindLavalinkPlayer(lavaPlayer);
+        await lava.ensureNodeForTrack(
+          lavaPlayer,
+          track.lavalinkNodeName ?? undefined,
+          this.currentFilter,
+        );
+
+        const needsNodeResolve =
+          !track.lavalinkEncoded ||
+          (track.lavalinkNodeName !== null && track.lavalinkNodeName !== lavaPlayer.node.name);
+        if (needsNodeResolve) {
+          const resolved = await lava
+            .resolveTracks(track.url || `${track.title} ${track.author}`, 1, lavaPlayer.node.name)
+            .catch(() => null);
+          const match = resolved?.tracks[0];
+          if (
+            match?.lavalinkEncoded &&
+            (!track.lavalinkEncoded || match.lavalinkNodeName === lavaPlayer.node.name)
+          ) {
+            track.lavalinkEncoded = match.lavalinkEncoded;
+            track.lavalinkNodeName = match.lavalinkNodeName ?? lavaPlayer.node.name;
+            if (track.duration <= 0 && match.duration > 0) {
+              track.duration = match.duration;
+            }
+            if (!track.thumbnail && match.thumbnail) {
+              track.thumbnail = match.thumbnail;
+            }
+          }
+        }
+
+        if (track.lavalinkEncoded) {
+          this.cancelIdleTimer();
+          this.playGeneration += 1;
+          this.lastProcessFailed = false;
+          if (!preserveRetryFlag) {
+            this.streamRetriedForTrack = false;
+          }
+
+          this.current = track;
+          track.resetPlaybackTiming(seekSeconds);
+          this.lavalinkPlaying = true;
+          this.lavalinkPaused = false;
+
+          try {
+            await lavaPlayer.playTrack({
+              track: { encoded: track.lavalinkEncoded },
+              position: seekSeconds > 0 ? Math.floor(seekSeconds * 1000) : 0,
+              volume: this.volumePercent,
+            });
+            if (this.currentFilter !== 'clear') {
+              await lava.applyFilterToPlayer(lavaPlayer, this.currentFilter).catch(() => false);
+            }
+            void Promise.resolve(this.getHooks().onTrackStart?.(this, track, isRestart)).catch(
+              () => undefined,
+            );
+            return true;
+          } catch (err) {
+            this.lavalinkPlaying = false;
+            logger.warn(
+              'MusicLavalink',
+              `Lavalink playTrack failed for "${track.title}" on "${lavaPlayer.node.name}": ${err}`,
+            );
+          }
+        }
+      }
+
+      // If Lavalink playback couldn't start cleanly, fall through seamlessly to local FFmpeg engine.
+      this.activeBackend = 'local';
+      await lava.leaveVoice(this.guildId);
+      this.unbindLavalinkPlayer();
+      if (this.lastVoiceChannel && (!this.voiceConnection || this.voiceConnection.state.status === VoiceConnectionStatus.Destroyed)) {
+        try {
+          await this.connectLocalFallbackVoice(this.lastVoiceChannel);
+        } catch {
+          return false;
+        }
+      }
+    }
+
+    if (!track.streamUrl || track.lavalinkEncoded) {
       const ok = await this.resolveTrackStream(track);
       if (!ok || !track.streamUrl) {
         return false;
@@ -1010,12 +1418,34 @@ export class GuildMusicPlayer {
 
 export class MusicService {
   private readonly players = new Map<string, GuildMusicPlayer>();
+  private readonly pendingPlayerInits = new Map<string, Promise<GuildMusicPlayer>>();
   private hooks: MusicUiHooks = {};
+  lavalink: LavalinkService | null = null;
 
   constructor(
     private readonly db: BotDatabase | null,
     readonly client: Client,
   ) {}
+
+  initLavalink(): LavalinkService | null {
+    if (this.lavalink) {
+      return this.lavalink;
+    }
+    const nodes = parseLavalinkNodesFromEnv();
+    if (nodes.length === 0 || !canAttachShoukakuToClient(this.client)) {
+      return null;
+    }
+
+    const lava = new LavalinkService(this.client, nodes);
+    this.lavalink = lava;
+    setLavalinkTrackResolver(async (query, maxPlaylistItems) => {
+      if (!lava.hasReadyNode()) return null;
+      const res = await lava.resolveTracks(query, maxPlaylistItems);
+      return res.tracks.length > 0 ? res : null;
+    });
+    logger.info('Lavalink', `Initialized Lavalink v4 pool with ${nodes.length} node(s).`);
+    return lava;
+  }
 
   setHooks(hooks: MusicUiHooks): void {
     this.hooks = hooks;
@@ -1031,32 +1461,45 @@ export class MusicService {
       return existing;
     }
 
-    const player = new GuildMusicPlayer(
-      guildId,
-      () => this.hooks,
-      (patch) => this.saveSettings(guildId, patch),
-    );
-    this.players.set(guildId, player);
-
-    const saved = await this.getSettings(guildId);
-    if (saved) {
-      player.volumePercent = Math.min(
-        MAX_VOLUME_PERCENT,
-        Math.max(MIN_VOLUME_PERCENT, saved.defaultVolume),
-      );
-      player.is247 = saved.twentyFourSeven;
-      player.autoplay = saved.autoplay;
-      player.currentFilter = isValidFilterKey(saved.defaultFilter) ? saved.defaultFilter : 'clear';
-      player.voiceChannelId = saved.voiceChannelId;
-      player.textChannelId = saved.textChannelId;
-      player.cardBackgroundUrl = saved.cardBackgroundUrl ?? null;
-      player.cardAccentColor = saved.cardAccentColor || '#8b5cf6';
-      player.cardAnimated = saved.cardAnimated ?? false;
-      player.cardStyle = normalizeMusicCardStyle(saved.cardStyle);
-      player.enforceMusicChannel = saved.enforceMusicChannel ?? true;
+    const inFlight = this.pendingPlayerInits.get(guildId);
+    if (inFlight) {
+      return inFlight;
     }
 
-    return player;
+    const initPromise = (async () => {
+      const player = new GuildMusicPlayer(
+        guildId,
+        () => this.hooks,
+        (patch) => this.saveSettings(guildId, patch),
+        () => this.lavalink,
+      );
+      this.players.set(guildId, player);
+
+      const saved = await this.getSettings(guildId);
+      if (saved) {
+        player.volumePercent = Math.min(
+          MAX_VOLUME_PERCENT,
+          Math.max(MIN_VOLUME_PERCENT, saved.defaultVolume),
+        );
+        player.is247 = saved.twentyFourSeven;
+        player.autoplay = saved.autoplay;
+        player.currentFilter = isValidFilterKey(saved.defaultFilter) ? saved.defaultFilter : 'clear';
+        player.voiceChannelId = saved.voiceChannelId;
+        player.textChannelId = saved.textChannelId;
+        player.cardBackgroundUrl = saved.cardBackgroundUrl ?? null;
+        player.cardAccentColor = saved.cardAccentColor || '#8b5cf6';
+        player.cardAnimated = saved.cardAnimated ?? false;
+        player.cardStyle = normalizeMusicCardStyle(saved.cardStyle);
+        player.enforceMusicChannel = saved.enforceMusicChannel ?? true;
+      }
+
+      return player;
+    })().finally(() => {
+      this.pendingPlayerInits.delete(guildId);
+    });
+
+    this.pendingPlayerInits.set(guildId, initPromise);
+    return initPromise;
   }
 
   async getSettings(guildId: string) {
@@ -1131,5 +1574,10 @@ export class MusicService {
       this.players.delete(guildId);
       player.destroy();
     }
+    if (this.lavalink) {
+      this.lavalink.destroy();
+      this.lavalink = null;
+    }
+    setLavalinkTrackResolver(null);
   }
 }
