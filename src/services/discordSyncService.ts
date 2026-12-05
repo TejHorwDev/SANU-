@@ -14,6 +14,10 @@ import { syncNowPlayingMessage } from '../commands/music/handlers.js';
 import type { BotClient } from '../types/bot.js';
 import { INDRA_COLORS } from '../utils/cardBuilder.js';
 import {
+  deliverProductToMember,
+  type ProductDeliveryOutcome,
+} from './deliveryService.js';
+import {
   buildAnnouncementCard,
   buildGuideCard,
   buildLinksCard,
@@ -572,7 +576,7 @@ export async function manageOrderFromDashboard(
   client: BotClient,
   input: {
     guildId: string;
-    action: 'grant' | 'renew' | 'revoke' | 'sweep';
+    action: 'grant' | 'renew' | 'revoke' | 'sweep' | 'deliver';
     orderId?: number;
     userId?: string;
     productSlug?: string;
@@ -582,6 +586,13 @@ export async function manageOrderFromDashboard(
     paymentMethod?: string | null;
     postProof?: boolean;
     proofUrl?: string | null;
+    ticketId?: number | null;
+    ticketChannelId?: string | null;
+    licenseKey?: string | null;
+    customMessage?: string | null;
+    deliverProduct?: boolean;
+    deliveryTarget?: string | null;
+    deliveredByTag?: string | null;
   },
 ) {
   if (!client.orderService || !client.guildConfigService) {
@@ -592,6 +603,44 @@ export async function manageOrderFromDashboard(
 
   if (input.action === 'sweep') {
     return runOrderExpirySweep(client);
+  }
+
+  if (input.action === 'deliver') {
+    const existingOrder = input.orderId
+      ? await client.orderService.getOrderById(input.guildId, input.orderId)
+      : null;
+    const targetUserId = input.userId || existingOrder?.userId;
+    const targetSlug = input.productSlug || existingOrder?.productSlug;
+    if (!targetUserId || !targetSlug) {
+      throw new Error('orderId (or userId + productSlug) is required to deliver a product.');
+    }
+    const product = client.productService
+      ? await client.productService.getProduct(input.guildId, targetSlug)
+      : null;
+    if (!product) {
+      throw new Error(`Product "${targetSlug}" was not found.`);
+    }
+
+    const delivered = await deliverProductToMember(client, {
+      guild,
+      product,
+      userId: targetUserId,
+      deliveryType: existingOrder ? 'paid_order' : 'manual_deliver',
+      deliveredBy: input.deliveredByTag || 'Dashboard Admin',
+      order: existingOrder,
+      ticketId: input.ticketId ?? existingOrder?.ticketId ?? null,
+      ticketChannelId: input.ticketChannelId ?? null,
+      licenseKey: input.licenseKey ?? existingOrder?.licenseKey ?? null,
+      customMessage: input.customMessage ?? null,
+      overrideTarget: input.deliveryTarget ?? null,
+    });
+    if (!delivered.ok) {
+      throw new Error(delivered.error || 'Could not deliver product package.');
+    }
+    return {
+      ok: true,
+      delivered,
+    };
   }
 
   if (input.action === 'grant') {
@@ -610,15 +659,57 @@ export async function manageOrderFromDashboard(
       durationRaw: input.durationRaw ?? '30d',
       amountText: input.amountText ?? null,
       paymentMethod: input.paymentMethod ?? null,
+      ticketId: input.ticketId ?? null,
+      licenseKey: input.licenseKey ?? null,
       postProof: Boolean(input.postProof),
       proofUrl: input.proofUrl ?? null,
       proofFiles: dbFiles.length > 0 ? dbFiles : undefined,
-      verifiedByTag: 'Dashboard Admin',
+      verifiedByTag: input.deliveredByTag || 'Dashboard Admin',
     });
     if (!res.ok) {
       throw new Error(res.error);
     }
-    return res;
+
+    let deliveryOutcome: ProductDeliveryOutcome | null = null;
+    if (input.deliverProduct !== false && client.productService) {
+      const product = await client.productService.getProduct(input.guildId, input.productSlug);
+      const hasDeliverable = Boolean(
+        product &&
+          (product.packageUrl ||
+            product.packageNotes?.trim() ||
+            input.licenseKey?.trim() ||
+            input.customMessage?.trim()),
+      );
+      if (product && hasDeliverable) {
+        deliveryOutcome = await deliverProductToMember(client, {
+          guild,
+          product,
+          userId: input.userId,
+          deliveryType: 'paid_order',
+          deliveredBy: input.deliveredByTag || 'Dashboard Admin',
+          order: res.order,
+          ticketId: input.ticketId ?? null,
+          ticketChannelId: input.ticketChannelId ?? null,
+          licenseKey: input.licenseKey ?? null,
+          customMessage: input.customMessage ?? null,
+          overrideTarget: input.deliveryTarget ?? null,
+        });
+      }
+    }
+
+    if (input.ticketId && client.ticketService) {
+      const t = await client.ticketService.getTicketById(input.guildId, input.ticketId);
+      if (t && t.status === 'open') {
+        await client.ticketService
+          .claimTicket(input.guildId, input.ticketId, input.deliveredByTag || 'Dashboard Admin')
+          .catch(() => undefined);
+      }
+    }
+
+    return {
+      ...res,
+      delivery: deliveryOutcome,
+    };
   }
 
   if (input.action === 'renew') {

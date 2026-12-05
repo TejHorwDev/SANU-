@@ -1,5 +1,10 @@
 import type { GuildConfigRow } from '../db/schema.js';
-import type { ProductRow, ProductStatus } from '../services/productService.js';
+import {
+  isFreeDistributionProduct,
+  normalizeProductButtonConfig,
+  type ProductRow,
+  type ProductStatus,
+} from '../services/productService.js';
 import {
   buildComponentsV2Message,
   INDRA_COLORS,
@@ -8,7 +13,95 @@ import {
   type ComponentsV2Payload,
 } from './cardBuilder.js';
 import { isMediaUrlAllowed } from './landingCards.js';
-import { truncateText } from './validation.js';
+import { isValidHttpUrl, truncateText } from './validation.js';
+
+function sanitizeButtonEmoji(raw: string | null | undefined, fallback: string): string | undefined {
+  if (raw === undefined || raw === null) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^<a?:[a-zA-Z0-9_]{1,32}:\d{17,20}>$/.test(trimmed) || /^\d{17,20}$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/\p{Extended_Pictographic}/u.test(trimmed)) {
+    return trimmed.slice(0, 12);
+  }
+  return fallback;
+}
+
+export function resolveProductCardButtons(
+  product: ProductRow,
+  guildId: string,
+  guildConfig?: GuildConfigRow | null,
+): CardButtonSpec[] {
+  const statusMeta = getProductStatusMeta(product.status);
+  const isFree = isFreeDistributionProduct(product);
+  const cfg = normalizeProductButtonConfig(product.buttonConfigJson);
+  const buttons: CardButtonSpec[] = [];
+
+  if (cfg.showPrimary !== false) {
+    const defaultLabel = isFree ? 'Get Product' : 'Buy Now';
+    const defaultEmoji = isFree ? '🎁' : '🛒';
+    const baseLabel = cfg.primaryLabel?.trim() || defaultLabel;
+    buttons.push({
+      label:
+        product.status === 'available'
+          ? truncateText(baseLabel, 80)
+          : truncateText(`Status: ${statusMeta.label}`, 80),
+      emoji: sanitizeButtonEmoji(
+        cfg.primaryEmoji === null ? defaultEmoji : cfg.primaryEmoji,
+        defaultEmoji,
+      ),
+      style:
+        product.status === 'available' ? (cfg.primaryStyle ?? 'success') : 'secondary',
+      customId: `${isFree ? 'shop:claim' : 'shop:buy'}:${product.slug}`,
+      disabled: product.status !== 'available',
+    });
+  }
+
+  if (cfg.showAsk !== false) {
+    buttons.push({
+      label: truncateText(cfg.askLabel?.trim() || 'Ask Question', 80),
+      emoji: sanitizeButtonEmoji(cfg.askEmoji === null ? '🎫' : cfg.askEmoji, '🎫'),
+      style: cfg.askStyle ?? 'primary',
+      customId: `shop:ask:${product.slug}`,
+    });
+  }
+
+  const linkMode = cfg.linkMode ?? 'auto_requirements';
+  if (linkMode !== 'hidden') {
+    let resolvedUrl: string | null = null;
+    if (linkMode === 'auto_requirements') {
+      const reqChannelId = guildConfig?.guideChannels['requirements'];
+      if (reqChannelId) {
+        resolvedUrl = `https://discord.com/channels/${guildId}/${reqChannelId}`;
+      }
+    } else if (linkMode === 'channel') {
+      const chId = cfg.linkTarget?.trim();
+      if (chId && /^\d{17,20}$/.test(chId)) {
+        resolvedUrl = `https://discord.com/channels/${guildId}/${chId}`;
+      }
+    } else if (linkMode === 'url') {
+      const rawUrl = cfg.linkTarget?.trim();
+      if (rawUrl && isValidHttpUrl(rawUrl)) {
+        resolvedUrl = rawUrl;
+      }
+    }
+
+    if (resolvedUrl) {
+      buttons.push({
+        label: truncateText(
+          cfg.linkLabel?.trim() || (linkMode === 'url' ? 'Setup Guide' : 'Requirements'),
+          80,
+        ),
+        emoji: sanitizeButtonEmoji(cfg.linkEmoji === null ? '🛠️' : cfg.linkEmoji, '🛠️'),
+        style: 'link',
+        url: resolvedUrl,
+      });
+    }
+  }
+
+  return buttons.slice(0, 5);
+}
 
 export const PRODUCT_STATUS_META: Record<
   ProductStatus,
@@ -68,10 +161,13 @@ export function buildProductCard(
   });
 
   const mainBlocks: CardBlock[] = [];
+  const isFree = isFreeDistributionProduct(product);
   const featuresText =
     product.featuresJson.length > 0
       ? `### ✨ Key Features\n> ${product.featuresJson.map((f) => `• ${f}`).join('\n> ')}`
-      : '### 📦 Product Overview\n> Official digital release by **INDRA BOT SYSTEM**. Use the buttons below to purchase or ask staff before ordering.';
+      : isFree
+        ? '### 🎁 Free Release Overview\n> Official free download by **INDRA BOT SYSTEM**. Click below to claim your copy instantly.'
+        : '### 📦 Product Overview\n> Official digital release by **INDRA BOT SYSTEM**. Use the buttons below to purchase or ask staff before ordering.';
 
   if (isMediaUrlAllowed(product.thumbnailUrl)) {
     mainBlocks.push({
@@ -89,12 +185,15 @@ export function buildProductCard(
 
   mainBlocks.push({ type: 'divider' });
 
+  const plansHeading = isFree ? '### 🎁 Access & Distribution' : '### 💳 Plans & Pricing';
   const plansText =
     product.plansJson.length > 0
-      ? `### 💳 Plans & Pricing\n${product.plansJson
+      ? `${plansHeading}\n${product.plansJson
           .map((plan) => `• **${truncateText(plan.label, 80)}** — \`${truncateText(plan.price, 40)}\``)
           .join('\n')}`
-      : '### 💳 Pricing\n• **Custom / Direct Quote** — Open a ticket below for current pricing.';
+      : isFree
+        ? '### 🎁 Free Release\n• **Instant Download** — `Free`'
+        : '### 💳 Pricing\n• **Custom / Direct Quote** — Open a ticket below for current pricing.';
 
   mainBlocks.push({
     type: 'text',
@@ -115,34 +214,11 @@ export function buildProductCard(
     });
   }
 
-  const buttons: CardButtonSpec[] = [
-    {
-      label: product.status === 'available' ? 'Buy Now' : `Status: ${statusMeta.label}`,
-      emoji: '🛒',
-      style: product.status === 'available' ? 'success' : 'secondary',
-      customId: `shop:buy:${product.slug}`,
-      disabled: product.status !== 'available',
-    },
-    {
-      label: 'Ask Question',
-      emoji: '🎫',
-      style: 'primary',
-      customId: `shop:ask:${product.slug}`,
-    },
-  ];
-
-  const reqChannelId = guildConfig?.guideChannels['requirements'];
-  if (reqChannelId) {
-    buttons.push({
-      label: 'Requirements',
-      emoji: '🛠️',
-      style: 'link',
-      url: `https://discord.com/channels/${guildId}/${reqChannelId}`,
-    });
+  const buttons = resolveProductCardButtons(product, guildId, guildConfig);
+  if (buttons.length > 0) {
+    mainBlocks.push({ type: 'divider' });
+    mainBlocks.push({ type: 'buttons', buttons });
   }
-
-  mainBlocks.push({ type: 'divider' });
-  mainBlocks.push({ type: 'buttons', buttons });
   mainBlocks.push({ type: 'divider' });
   mainBlocks.push({
     type: 'text',

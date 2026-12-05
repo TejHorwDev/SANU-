@@ -5,7 +5,10 @@ import type { BotDatabase } from '../db/client.js';
 import { mediaAssets, type MediaAssetRow } from '../db/schema.js';
 import { TtlCache } from '../utils/cache.js';
 
-export const MAX_NEON_MEDIA_BYTES = 10 * 1024 * 1024; // 10 MB Discord-safe file ceiling
+export const MAX_NEON_MEDIA_BYTES = 10 * 1024 * 1024; // 10 MB visual media ceiling
+export const MAX_NEON_PACKAGE_BYTES = 20 * 1024 * 1024; // 20 MB product binary/archive ceiling
+export const MAX_DISCORD_ATTACHMENT_BYTES = Math.floor(9.5 * 1024 * 1024); // Safe margin below 10 MB Discord cap
+const RAM_CACHE_MAX_BYTES = 2 * 1024 * 1024; // Keep large executables out of 224 MB Render heap cache
 
 export interface ParsedDbMediaUri {
   readonly id: string;
@@ -35,6 +38,25 @@ const MIME_BY_EXT: Record<string, string> = {
   '.webm': 'video/webm',
 };
 
+export const PACKAGE_MIME_BY_EXT: Record<string, string> = {
+  '.exe': 'application/vnd.microsoft.portable-executable',
+  '.zip': 'application/zip',
+  '.rar': 'application/vnd.rar',
+  '.7z': 'application/x-7z-compressed',
+  '.msi': 'application/x-msi',
+  '.dll': 'application/octet-stream',
+  '.jar': 'application/java-archive',
+  '.apk': 'application/vnd.android.package-archive',
+  '.bat': 'text/plain',
+  '.cmd': 'text/plain',
+  '.ps1': 'text/plain',
+  '.sh': 'text/plain',
+  '.txt': 'text/plain',
+  '.cfg': 'text/plain',
+  '.json': 'application/json',
+  '.reg': 'text/plain',
+};
+
 const EXT_BY_MIME: Record<string, string> = {
   'image/gif': '.gif',
   'image/png': '.png',
@@ -43,37 +65,80 @@ const EXT_BY_MIME: Record<string, string> = {
   'video/mp4': '.mp4',
   'video/quicktime': '.mov',
   'video/webm': '.webm',
+  'application/zip': '.zip',
+  'application/x-zip-compressed': '.zip',
+  'application/vnd.microsoft.portable-executable': '.exe',
+  'application/x-msdownload': '.exe',
+  'application/vnd.rar': '.rar',
+  'application/x-rar-compressed': '.rar',
+  'application/x-7z-compressed': '.7z',
+  'application/x-msi': '.msi',
+  'application/java-archive': '.jar',
+  'application/vnd.android.package-archive': '.apk',
 };
 
-export function sanitizeMediaFilename(rawName: string, mimeType = 'image/png'): string {
+export function isPackageFilename(filename: string | null | undefined): boolean {
+  if (!filename) return false;
+  const ext = path.extname(filename).toLowerCase();
+  return Boolean(PACKAGE_MIME_BY_EXT[ext]);
+}
+
+export function sanitizeMediaFilename(
+  rawName: string,
+  mimeType = 'image/png',
+  allowPackages = false,
+): string {
   const parsed = path.parse(rawName || 'upload');
   const safeBase =
     parsed.name
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 42) || 'media';
+      .slice(0, 48) || 'asset';
   const rawExt = parsed.ext.toLowerCase();
-  const safeExt = MIME_BY_EXT[rawExt] ? rawExt : EXT_BY_MIME[mimeType.toLowerCase()] ?? '.png';
+  if (MIME_BY_EXT[rawExt]) {
+    return `${safeBase}${rawExt}`;
+  }
+  if (allowPackages && PACKAGE_MIME_BY_EXT[rawExt]) {
+    return `${safeBase}${rawExt}`;
+  }
+  const safeExt = EXT_BY_MIME[mimeType.toLowerCase()] ?? (allowPackages ? '.zip' : '.png');
   return `${safeBase}${safeExt}`;
 }
 
-export function inferMimeType(filename: string, providedMime?: string | null): string {
+export function inferMimeType(
+  filename: string,
+  providedMime?: string | null,
+  allowPackages = false,
+): string {
+  const ext = path.extname(filename).toLowerCase();
+  if (allowPackages && PACKAGE_MIME_BY_EXT[ext]) {
+    return PACKAGE_MIME_BY_EXT[ext]!;
+  }
   const cleanProvided = providedMime?.split(';')[0]?.trim().toLowerCase() ?? '';
   if (cleanProvided && Object.values(MIME_BY_EXT).includes(cleanProvided)) {
     return cleanProvided;
   }
-  const ext = path.extname(filename).toLowerCase();
-  return MIME_BY_EXT[ext] ?? 'application/octet-stream';
+  if (MIME_BY_EXT[ext]) {
+    return MIME_BY_EXT[ext]!;
+  }
+  return 'application/octet-stream';
 }
 
-export function isSupportedUploadMimeOrExt(filename: string, mimeType?: string | null): boolean {
-  const cleanMime = mimeType?.split(';')[0]?.trim().toLowerCase() ?? '';
-  if (cleanMime && Object.values(MIME_BY_EXT).includes(cleanMime)) {
+export function isSupportedUploadMimeOrExt(
+  filename: string,
+  mimeType?: string | null,
+  allowPackages = false,
+): boolean {
+  const ext = path.extname(filename).toLowerCase();
+  if (MIME_BY_EXT[ext]) {
     return true;
   }
-  const ext = path.extname(filename).toLowerCase();
-  return Boolean(MIME_BY_EXT[ext]);
+  if (allowPackages && PACKAGE_MIME_BY_EXT[ext]) {
+    return true;
+  }
+  const cleanMime = mimeType?.split(';')[0]?.trim().toLowerCase() ?? '';
+  return Boolean(cleanMime && Object.values(MIME_BY_EXT).includes(cleanMime));
 }
 
 /**
@@ -129,22 +194,35 @@ export class MediaService {
     readonly mimeType?: string | null;
     readonly buffer: Buffer;
     readonly tag?: string;
+    readonly allowPackages?: boolean;
   }): Promise<MediaAssetSummary> {
+    const tag = (input.tag || 'general').trim().slice(0, 32) || 'general';
+    const allowPackages = Boolean(input.allowPackages || tag === 'package' || isPackageFilename(input.filename));
+    const maxBytes = allowPackages ? MAX_NEON_PACKAGE_BYTES : MAX_NEON_MEDIA_BYTES;
+
     if (input.buffer.byteLength === 0) {
       throw new Error('Uploaded file is empty.');
     }
-    if (input.buffer.byteLength > MAX_NEON_MEDIA_BYTES) {
-      throw new Error('File exceeds 10 MB maximum upload limit for reliable Discord sync.');
+    if (input.buffer.byteLength > maxBytes) {
+      throw new Error(
+        allowPackages
+          ? 'Product package exceeds the 20 MB Neon upload limit. Host larger builds externally and paste the download URL.'
+          : 'File exceeds 10 MB maximum upload limit for reliable Discord sync.',
+      );
     }
-    if (!isSupportedUploadMimeOrExt(input.filename, input.mimeType)) {
-      throw new Error('Unsupported file type. Upload a GIF, PNG, JPG, WEBP, MP4, MOV, or WEBM file.');
+    if (!isSupportedUploadMimeOrExt(input.filename, input.mimeType, allowPackages)) {
+      throw new Error(
+        allowPackages
+          ? 'Unsupported file type. Allowed: EXE, ZIP, RAR, 7Z, MSI, DLL, JAR, APK, scripts, or visual media.'
+          : 'Unsupported file type. Upload a GIF, PNG, JPG, WEBP, MP4, MOV, or WEBM file.',
+      );
     }
 
-    const mimeType = inferMimeType(input.filename, input.mimeType);
-    const filename = sanitizeMediaFilename(input.filename, mimeType);
+    const mimeType = inferMimeType(input.filename, input.mimeType, allowPackages);
+    const filename = sanitizeMediaFilename(input.filename, mimeType, allowPackages);
     const id = randomBytes(6).toString('hex');
     const dataBase64 = input.buffer.toString('base64');
-    const tag = (input.tag || 'general').trim().slice(0, 32) || 'general';
+    const finalTag = isPackageFilename(filename) ? 'package' : tag;
     const now = new Date();
 
     await this.db.insert(mediaAssets).values({
@@ -154,11 +232,13 @@ export class MediaService {
       mimeType,
       byteSize: input.buffer.byteLength,
       dataBase64,
-      tag,
+      tag: finalTag,
       createdAt: now,
     });
 
-    cachedMediaBuffers.set(id, { buffer: input.buffer, mimeType, filename });
+    if (input.buffer.byteLength <= RAM_CACHE_MAX_BYTES) {
+      cachedMediaBuffers.set(id, { buffer: input.buffer, mimeType, filename });
+    }
 
     return {
       id,
@@ -166,7 +246,7 @@ export class MediaService {
       filename,
       mimeType,
       byteSize: input.buffer.byteLength,
-      tag,
+      tag: finalTag,
       uri: toDbMediaUri(id, filename),
       discordAttachmentName: getDiscordAttachmentNameForAsset(id, filename),
       createdAt: now,
@@ -196,7 +276,9 @@ export class MediaService {
       mimeType: row.mimeType,
       filename: row.filename,
     };
-    cachedMediaBuffers.set(id, entry);
+    if (entry.buffer.byteLength <= RAM_CACHE_MAX_BYTES) {
+      cachedMediaBuffers.set(id, entry);
+    }
     return entry;
   }
 

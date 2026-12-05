@@ -1,5 +1,6 @@
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -12,6 +13,35 @@ import {
 export interface ProductPlanItem {
   label: string;
   price: string;
+}
+
+export type ProductDistributionMode = 'paid' | 'free';
+
+export type ProductDeliveryTarget =
+  | 'auto'
+  | 'ticket_and_dm'
+  | 'ticket_only'
+  | 'dm_only'
+  | 'ephemeral'
+  | 'ephemeral_and_dm';
+
+export type ProductButtonStyle = 'success' | 'primary' | 'secondary' | 'danger';
+
+export type ProductLinkMode = 'auto_requirements' | 'channel' | 'url' | 'hidden';
+
+export interface ProductButtonConfig {
+  showPrimary?: boolean;
+  primaryLabel?: string | null;
+  primaryEmoji?: string | null;
+  primaryStyle?: ProductButtonStyle;
+  showAsk?: boolean;
+  askLabel?: string | null;
+  askEmoji?: string | null;
+  askStyle?: ProductButtonStyle;
+  linkMode?: ProductLinkMode;
+  linkLabel?: string | null;
+  linkEmoji?: string | null;
+  linkTarget?: string | null;
 }
 
 export interface GuideSectionItem {
@@ -77,9 +107,16 @@ export const products = pgTable(
     category: text('category').notNull().default('GENERAL'),
     license: text('license').notNull().default('STANDARD'),
     status: text('status').notNull().default('available'),
+    distributionMode: text('distribution_mode').notNull().default('paid'),
     promoText: text('promo_text'),
     plansJson: jsonb('plans_json').$type<ProductPlanItem[]>().notNull().default([]),
     delivery: text('delivery').notNull().default('Within 1 hour'),
+    packageUrl: text('package_url'),
+    packageNotes: text('package_notes'),
+    deliveryTarget: text('delivery_target').notNull().default('auto'),
+    grantRoleId: text('grant_role_id'),
+    requiredRoleId: text('required_role_id'),
+    buttonConfigJson: jsonb('button_config_json').$type<ProductButtonConfig>().notNull().default({}),
     featuresJson: jsonb('features_json').$type<string[]>().notNull().default([]),
     included: text('included'),
     requirements: text('requirements'),
@@ -147,10 +184,34 @@ export const clientOrders = pgTable('client_orders', {
   paymentMethod: text('payment_method'),
   ticketId: integer('ticket_id'),
   proofMessageId: text('proof_message_id'),
+  licenseKey: text('license_key'),
   status: text('status').notNull().default('active'),
   expiresAt: timestamp('expires_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const productDeliveries = pgTable(
+  'product_deliveries',
+  {
+    id: serial('id').primaryKey(),
+    guildId: text('guild_id').notNull(),
+    productSlug: text('product_slug').notNull(),
+    userId: text('user_id').notNull(),
+    deliveryType: text('delivery_type').notNull().default('free_claim'),
+    orderId: integer('order_id'),
+    ticketId: integer('ticket_id'),
+    packageFilename: text('package_filename'),
+    licenseKey: text('license_key'),
+    channelDelivered: boolean('channel_delivered').notNull().default(false),
+    dmDelivered: boolean('dm_delivered').notNull().default(false),
+    deliveredBy: text('delivered_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('product_deliveries_guild_created_idx').on(table.guildId, table.createdAt),
+    index('product_deliveries_guild_slug_idx').on(table.guildId, table.productSlug),
+  ],
+);
 
 export const reviews = pgTable('reviews', {
   id: serial('id').primaryKey(),
@@ -194,6 +255,7 @@ export const mediaAssets = pgTable('media_assets', {
 export type GuildConfigRow = typeof guildConfigs.$inferSelect;
 export type ManagedPanelRow = typeof managedPanels.$inferSelect;
 export type OrderRow = typeof clientOrders.$inferSelect;
+export type DeliveryRow = typeof productDeliveries.$inferSelect;
 export type ReviewRow = typeof reviews.$inferSelect;
 export type MusicSettingsRow = typeof musicSettings.$inferSelect;
 export type MediaAssetRow = typeof mediaAssets.$inferSelect;

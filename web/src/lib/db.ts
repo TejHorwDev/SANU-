@@ -60,6 +60,14 @@ export async function ensureDashboardDb(): Promise<Pool> {
       ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS global_accent_color INTEGER NOT NULL DEFAULT 15680580;
       ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS brand_name TEXT NOT NULL DEFAULT 'INDRA BOT SYSTEM';
       ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS review_submit_channel_id TEXT;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS distribution_mode TEXT NOT NULL DEFAULT 'paid';
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS package_url TEXT;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS package_notes TEXT;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS delivery_target TEXT NOT NULL DEFAULT 'auto';
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS grant_role_id TEXT;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS required_role_id TEXT;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS button_config_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE client_orders ADD COLUMN IF NOT EXISTS license_key TEXT;
       ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_background_url TEXT;
       ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_accent_color TEXT NOT NULL DEFAULT '#8b5cf6';
       ALTER TABLE music_settings ADD COLUMN IF NOT EXISTS card_animated BOOLEAN NOT NULL DEFAULT FALSE;
@@ -76,6 +84,23 @@ export async function ensureDashboardDb(): Promise<Pool> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS media_assets_guild_created_idx ON media_assets (guild_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS product_deliveries (
+        id SERIAL PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        product_slug TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        delivery_type TEXT NOT NULL DEFAULT 'free_claim',
+        order_id INTEGER,
+        ticket_id INTEGER,
+        package_filename TEXT,
+        license_key TEXT,
+        channel_delivered BOOLEAN NOT NULL DEFAULT FALSE,
+        dm_delivered BOOLEAN NOT NULL DEFAULT FALSE,
+        delivered_by TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS product_deliveries_guild_created_idx ON product_deliveries (guild_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS product_deliveries_guild_slug_idx ON product_deliveries (guild_id, product_slug);
     `);
   }
   return pool;

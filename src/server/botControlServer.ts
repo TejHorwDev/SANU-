@@ -267,7 +267,7 @@ export function startBotControlServer(
           case '/internal/orders/action': {
             const resData = await manageOrderFromDashboard(client, {
               guildId,
-              action: String(body.action ?? '') as 'grant' | 'renew' | 'revoke' | 'sweep',
+              action: String(body.action ?? '') as 'grant' | 'renew' | 'revoke' | 'sweep' | 'deliver',
               orderId: typeof body.orderId === 'number' ? body.orderId : undefined,
               userId: typeof body.userId === 'string' ? body.userId : undefined,
               productSlug: typeof body.productSlug === 'string' ? body.productSlug : undefined,
@@ -277,6 +277,17 @@ export function startBotControlServer(
               paymentMethod: typeof body.paymentMethod === 'string' ? body.paymentMethod : null,
               postProof: Boolean(body.postProof),
               proofUrl: typeof body.proofUrl === 'string' ? body.proofUrl : null,
+              ticketId: typeof body.ticketId === 'number' ? body.ticketId : null,
+              ticketChannelId:
+                typeof body.ticketChannelId === 'string' ? body.ticketChannelId : null,
+              licenseKey: typeof body.licenseKey === 'string' ? body.licenseKey : null,
+              customMessage: typeof body.customMessage === 'string' ? body.customMessage : null,
+              deliverProduct:
+                typeof body.deliverProduct === 'boolean' ? body.deliverProduct : true,
+              deliveryTarget:
+                typeof body.deliveryTarget === 'string' ? body.deliveryTarget : null,
+              deliveredByTag:
+                typeof body.deliveredByTag === 'string' ? body.deliveredByTag : null,
             });
             sendJson(res, 200, resData);
             return;

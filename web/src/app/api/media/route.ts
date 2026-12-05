@@ -23,6 +23,8 @@ export async function GET(req: NextRequest) {
     conditions.push(`mime_type LIKE 'image/%' AND mime_type <> 'image/gif'`);
   } else if (kind === 'video') {
     conditions.push(`mime_type LIKE 'video/%'`);
+  } else if (kind === 'package') {
+    conditions.push(`tag = 'package'`);
   }
 
   const res = await pool.query(

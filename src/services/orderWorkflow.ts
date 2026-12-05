@@ -248,6 +248,7 @@ export async function grantClientOrderAndProof(input: {
   amountText?: string | null;
   paymentMethod?: string | null;
   ticketId?: number | null;
+  licenseKey?: string | null;
   postProof?: boolean;
   proofUrl?: string | null;
   proofFiles?: MessageCreateOptions['files'];
@@ -286,6 +287,7 @@ export async function grantClientOrderAndProof(input: {
     amountText: input.amountText,
     paymentMethod: input.paymentMethod,
     ticketId: input.ticketId,
+    licenseKey: input.licenseKey,
     expiresAt: duration.expiresAt,
   });
 

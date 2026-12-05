@@ -12,6 +12,7 @@ import {
 } from 'discord.js';
 import type { EnvConfig } from '../config/env.js';
 import type { BotDatabase, DatabaseHandle } from '../db/client.js';
+import type { DeliveryService } from '../services/deliveryService.js';
 import type { GuideService } from '../services/guideService.js';
 import type { GuildConfigService } from '../services/guildConfigService.js';
 import type { MediaService } from '../services/mediaService.js';
@@ -92,6 +93,7 @@ export class BotClient extends Client {
   productService: ProductService | null = null;
   ticketService: TicketService | null = null;
   orderService: OrderService | null = null;
+  deliveryService: DeliveryService | null = null;
   reviewService: ReviewService | null = null;
   musicService: MusicService | null = null;
 

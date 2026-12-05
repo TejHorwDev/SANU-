@@ -1,13 +1,30 @@
 'use client';
 
 import { useState } from 'react';
-import { Plus, Save, Send, ShoppingBag, Trash2 } from 'lucide-react';
+import {
+  Gift,
+  Plus,
+  Save,
+  Send,
+  ShoppingBag,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
 import type { DashboardState } from '@/lib/dashboardData';
-import { PRODUCT_STATUS_OPTIONS, toSlugClient } from '@/lib/shared';
+import {
+  isFreePlanPrice,
+  normalizeButtonConfigClient,
+  PRODUCT_STATUS_OPTIONS,
+  toSlugClient,
+  type ProductButtonConfigClient,
+  type ProductButtonTone,
+  type ProductLinkMode,
+} from '@/lib/shared';
 import ColorControlField from './ColorControlField';
 import DashboardShell from './DashboardShell';
-import DiscordCardPreview from './DiscordCardPreview';
+import DiscordCardPreview, { type PreviewButtonSpec } from './DiscordCardPreview';
 import MediaPickerField, { type MediaAssetItem } from './MediaPickerModal';
+import PackagePickerField from './PackagePickerField';
 import ToastBar, { type ToastNotice } from './ToastBar';
 
 export default function ShopClient({
@@ -26,80 +43,59 @@ export default function ShopClient({
   const globalHex = state.config.globalAccentHex;
   const textChannels = state.entities.channels.filter((c) => c.kind === 'text');
   const categories = state.entities.channels.filter((c) => c.kind === 'category');
+  const roles = state.entities.roles;
 
   const first = initialState.products[0];
-  const [form, setForm] = useState({
-    slug: first?.slug ?? '',
-    title: first?.title ?? '',
-    category: first?.category ?? 'GENERAL',
-    license: first?.license ?? 'STANDARD',
-    status: first?.status ?? 'available',
-    promoText: first?.promoText ?? '',
-    delivery: first?.delivery ?? 'Instant / Within 1 hour',
-    plans: first?.plans?.length
-      ? first.plans
-      : [{ label: '30 Days', price: '$15' }],
-    featuresText: first?.features?.join('\n') ?? '',
-    included: first?.included ?? '',
-    requirements: first?.requirements ?? '',
-    refundPolicy: first?.refundPolicy ?? '',
-    thumbnailUrl: first?.thumbnailUrl ?? null,
-    bannerUrl: first?.bannerUrl ?? null,
-    accentHex: first?.accentHex ?? globalHex,
-    footerText: first?.footerText ?? initialState.config.brandName,
-    channelId: first?.channelId ?? '',
-    newChannelName: '',
-    newChannelParentId: '',
-  });
+  function buildFormState(p?: DashboardState['products'][number] | null) {
+    return {
+      slug: p?.slug ?? '',
+      title: p?.title ?? '',
+      category: p?.category ?? 'GENERAL',
+      license: p?.license ?? 'STANDARD',
+      status: p?.status ?? 'available',
+      distributionMode: (p?.distributionMode === 'free' ? 'free' : 'paid') as 'paid' | 'free',
+      promoText: p?.promoText ?? '',
+      delivery: p?.delivery ?? 'Instant / Within 1 hour',
+      packageUrl: p?.packageUrl ?? null,
+      packageNotes: p?.packageNotes ?? '',
+      deliveryTarget: p?.deliveryTarget ?? 'auto',
+      grantRoleId: p?.grantRoleId ?? '',
+      requiredRoleId: p?.requiredRoleId ?? '',
+      buttonConfig: normalizeButtonConfigClient(p?.buttonConfig),
+      plans: p?.plans?.length
+        ? p.plans
+        : [{ label: '30 Days', price: '$15' }],
+      featuresText: p?.features?.join('\n') ?? '',
+      included: p?.included ?? '',
+      requirements: p?.requirements ?? '',
+      refundPolicy: p?.refundPolicy ?? '',
+      thumbnailUrl: p?.thumbnailUrl ?? null,
+      bannerUrl: p?.bannerUrl ?? null,
+      accentHex: p?.accentHex ?? globalHex,
+      footerText: p?.footerText ?? initialState.config.brandName,
+      channelId: p?.channelId ?? '',
+      newChannelName: '',
+      newChannelParentId: '',
+    };
+  }
+
+  const [form, setForm] = useState(() => buildFormState(first));
+
+  function updateButtonConfig(patch: Partial<ProductButtonConfigClient>) {
+    setForm((prev) => ({
+      ...prev,
+      buttonConfig: { ...prev.buttonConfig, ...patch },
+    }));
+  }
 
   function selectProduct(slug: string | null) {
     if (!slug) {
-      setForm({
-        slug: '',
-        title: '',
-        category: 'GENERAL',
-        license: 'STANDARD',
-        status: 'available',
-        promoText: '',
-        delivery: 'Instant / Within 1 hour',
-        plans: [{ label: '30 Days', price: '$15' }],
-        featuresText: '',
-        included: '',
-        requirements: '',
-        refundPolicy: '',
-        thumbnailUrl: null,
-        bannerUrl: null,
-        accentHex: globalHex,
-        footerText: state.config.brandName,
-        channelId: '',
-        newChannelName: '',
-        newChannelParentId: '',
-      });
+      setForm(buildFormState(null));
       return;
     }
     const p = state.products.find((item) => item.slug === slug);
     if (!p) return;
-    setForm({
-      slug: p.slug,
-      title: p.title,
-      category: p.category,
-      license: p.license,
-      status: p.status,
-      promoText: p.promoText ?? '',
-      delivery: p.delivery,
-      plans: p.plans.length ? p.plans : [{ label: '30 Days', price: '$15' }],
-      featuresText: p.features.join('\n'),
-      included: p.included ?? '',
-      requirements: p.requirements ?? '',
-      refundPolicy: p.refundPolicy ?? '',
-      thumbnailUrl: p.thumbnailUrl,
-      bannerUrl: p.bannerUrl,
-      accentHex: p.accentHex,
-      footerText: p.footerText,
-      channelId: p.channelId ?? '',
-      newChannelName: '',
-      newChannelParentId: '',
-    });
+    setForm(buildFormState(p));
   }
 
   async function refreshState() {
@@ -185,6 +181,44 @@ export default function ShopClient({
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
+  const allPlansLookFree =
+    form.plans.length > 0 && form.plans.every((p) => isFreePlanPrice(p.price));
+
+  const isFree = form.distributionMode === 'free';
+  const previewButtons: PreviewButtonSpec[] = [];
+  if (form.buttonConfig.showPrimary) {
+    const emoji = form.buttonConfig.primaryEmoji.trim() || (isFree ? '🎁' : '🛒');
+    const lbl =
+      form.status === 'available'
+        ? form.buttonConfig.primaryLabel.trim() || (isFree ? 'Get Product' : 'Buy Now')
+        : `Status: ${statusMeta.label}`;
+    previewButtons.push({
+      label: `${emoji} ${lbl}`.trim(),
+      tone: form.status === 'available' ? form.buttonConfig.primaryStyle : 'secondary',
+    });
+  }
+  if (form.buttonConfig.showAsk) {
+    const emoji = form.buttonConfig.askEmoji.trim() || '🎫';
+    const lbl = form.buttonConfig.askLabel.trim() || 'Ask Question';
+    previewButtons.push({
+      label: `${emoji} ${lbl}`.trim(),
+      tone: form.buttonConfig.askStyle,
+    });
+  }
+  if (form.buttonConfig.linkMode !== 'hidden') {
+    const emoji = form.buttonConfig.linkEmoji.trim() || '🛠️';
+    const lbl =
+      form.buttonConfig.linkLabel.trim() ||
+      (form.buttonConfig.linkMode === 'url' ? 'Setup Guide' : 'Requirements');
+    previewButtons.push({
+      label: `${emoji} ${lbl}`.trim(),
+      tone: 'secondary',
+    });
+  }
+
+  function formatDeliverySummary(slug: string): number {
+    return state.deliveries.filter((d) => d.productSlug === slug).length;
+  }
 
   return (
     <DashboardShell
@@ -250,7 +284,8 @@ export default function ShopClient({
                   {st.dot} {p.title}
                 </p>
                 <p className="truncate font-mono text-[11px] text-zinc-500">
-                  {p.slug} • {p.plans.length} plans
+                  {p.distributionMode === 'free' ? '🎁 FREE' : `💳 ${p.plans.length} plans`}
+                  {p.packageUrl ? ' • 📦 Build' : ''} • {formatDeliverySummary(p.slug)} sent
                 </p>
               </div>
               <ShoppingBag className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
@@ -432,6 +467,358 @@ export default function ShopClient({
                 )}
               </div>
             ))}
+            {allPlansLookFree && form.distributionMode !== 'free' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                <span>
+                  Your pricing is set to Free. Switch to <strong>Free (Get Product)</strong> so users can claim the build instantly without buying!
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((p) => ({
+                      ...p,
+                      distributionMode: 'free',
+                      delivery: 'Instant Download',
+                      deliveryTarget: 'ephemeral',
+                    }))
+                  }
+                  className="rounded bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-500"
+                >
+                  Switch to Free Mode
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Distribution Mode & Direct EXE/ZIP Delivery */}
+          <div className="space-y-4 rounded-xl border border-white/10 bg-[#0d0f14] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Gift className="h-4 w-4 text-emerald-400" />
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
+                  Distribution Mode &amp; Package Delivery (.EXE / .ZIP)
+                </h3>
+              </div>
+              {form.slug && (
+                <span className="font-mono text-[11px] text-zinc-400">
+                  {formatDeliverySummary(form.slug)} deliveries logged
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((p) => ({
+                    ...p,
+                    distributionMode: 'paid',
+                    deliveryTarget:
+                      p.deliveryTarget === 'ephemeral' || p.deliveryTarget === 'ephemeral_and_dm'
+                        ? 'auto'
+                        : p.deliveryTarget,
+                  }))
+                }
+                className={`rounded-lg border p-3 text-left text-xs transition-colors ${
+                  form.distributionMode === 'paid'
+                    ? 'border-emerald-400/50 bg-emerald-500/10 text-zinc-100'
+                    : 'border-white/8 bg-[#12151d] text-zinc-400 hover:border-white/20'
+                }`}
+              >
+                <p className="font-semibold">💳 Paid — Checkout Ticket &amp; Admin Deliver</p>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  Shows Buy button, opens private ticket, and auto-delivers file when you click Mark Paid in Dashboard.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((p) => ({
+                    ...p,
+                    distributionMode: 'free',
+                    delivery:
+                      p.delivery === 'Instant / Within 1 hour' ? 'Instant Download' : p.delivery,
+                    plans:
+                      p.plans.length === 1 && p.plans[0]?.price === '$15'
+                        ? [{ label: 'Lifetime', price: 'Free' }]
+                        : p.plans,
+                  }))
+                }
+                className={`rounded-lg border p-3 text-left text-xs transition-colors ${
+                  form.distributionMode === 'free'
+                    ? 'border-emerald-400/50 bg-emerald-500/10 text-zinc-100'
+                    : 'border-white/8 bg-[#12151d] text-zinc-400 hover:border-white/20'
+                }`}
+              >
+                <p className="font-semibold">🎁 Free — Get Product (Direct Download)</p>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  Shows Get Product button instead of Buy Now and drops the .EXE / .ZIP straight to the user!
+                </p>
+              </button>
+            </div>
+
+            <PackagePickerField
+              value={form.packageUrl}
+              onChange={(url) => setForm((p) => ({ ...p, packageUrl: url }))}
+              mediaList={mediaList}
+              onMediaUploaded={(asset) => setMediaList((prev) => [asset, ...prev])}
+            />
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-zinc-300">
+                  Delivery Method
+                </label>
+                <select
+                  value={form.deliveryTarget}
+                  onChange={(e) => setForm((p) => ({ ...p, deliveryTarget: e.target.value }))}
+                  className="input-obsidian text-xs"
+                >
+                  {form.distributionMode === 'free' ? (
+                    <>
+                      <option value="auto">Private Reply in Channel (Fastest)</option>
+                      <option value="ephemeral">Private Reply Only</option>
+                      <option value="ephemeral_and_dm">Private Reply + Send Copy to DM</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="auto">Auto (Open Ticket, else DM)</option>
+                      <option value="ticket_and_dm">Ticket Channel + Buyer DM</option>
+                      <option value="ticket_only">Ticket Channel Only</option>
+                      <option value="dm_only">Buyer DM Only</option>
+                    </>
+                  )}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-zinc-300">
+                  Auto-Grant Role on Delivery
+                </label>
+                <select
+                  value={form.grantRoleId}
+                  onChange={(e) => setForm((p) => ({ ...p, grantRoleId: e.target.value }))}
+                  className="input-obsidian text-xs"
+                >
+                  <option value="">None (use default Client role on Paid)</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      @{r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-zinc-300">
+                  {form.distributionMode === 'free'
+                    ? 'Required Role to Download'
+                    : 'Optional Required Role'}
+                </label>
+                <select
+                  value={form.requiredRoleId}
+                  onChange={(e) => setForm((p) => ({ ...p, requiredRoleId: e.target.value }))}
+                  className="input-obsidian text-xs"
+                >
+                  <option value="">Everyone (@everyone)</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Require @{r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-zinc-300">
+                Private Delivery Notes / Password / Changelog (Sent Only on Delivery)
+              </label>
+              <textarea
+                rows={2}
+                value={form.packageNotes}
+                onChange={(e) => setForm((p) => ({ ...p, packageNotes: e.target.value }))}
+                placeholder="e.g. Run as Administrator • Disable Windows Defender real-time scan before launching • ZIP Pass: indra123"
+                className="input-obsidian text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Full Section Button Customizer */}
+          <div className="space-y-3 rounded-xl border border-white/10 bg-[#0d0f14] p-4">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-sky-400" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
+                Card Buttons Controller (Control Every Button Users See)
+              </h3>
+            </div>
+
+            {/* Button 1: Primary Action */}
+            <div className="rounded-lg border border-white/8 bg-[#12151d] p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-200">
+                  1. Primary Action Button ({isFree ? 'Direct Download Trigger' : 'Checkout Trigger'})
+                </span>
+                <label className="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.buttonConfig.showPrimary}
+                    onChange={(e) => updateButtonConfig({ showPrimary: e.target.checked })}
+                    className="h-3.5 w-3.5"
+                  />
+                  <span>Visible</span>
+                </label>
+              </div>
+              {form.buttonConfig.showPrimary && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={form.buttonConfig.primaryLabel}
+                    onChange={(e) => updateButtonConfig({ primaryLabel: e.target.value })}
+                    placeholder={isFree ? 'Default: Get Product' : 'Default: Buy Now'}
+                    className="input-obsidian py-1.5 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={form.buttonConfig.primaryEmoji}
+                    onChange={(e) => updateButtonConfig({ primaryEmoji: e.target.value })}
+                    placeholder={isFree ? 'Emoji (default 🎁)' : 'Emoji (default 🛒)'}
+                    className="input-obsidian py-1.5 text-xs"
+                  />
+                  <select
+                    value={form.buttonConfig.primaryStyle}
+                    onChange={(e) =>
+                      updateButtonConfig({
+                        primaryStyle: e.target.value as ProductButtonTone,
+                      })
+                    }
+                    className="input-obsidian py-1.5 text-xs"
+                  >
+                    <option value="success">Color: Green</option>
+                    <option value="primary">Color: Blurple</option>
+                    <option value="secondary">Color: Grey</option>
+                    <option value="danger">Color: Red</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* Button 2: Support / Question */}
+            <div className="rounded-lg border border-white/8 bg-[#12151d] p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-200">
+                  2. Support Question Button
+                </span>
+                <label className="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.buttonConfig.showAsk}
+                    onChange={(e) => updateButtonConfig({ showAsk: e.target.checked })}
+                    className="h-3.5 w-3.5"
+                  />
+                  <span>Visible</span>
+                </label>
+              </div>
+              {form.buttonConfig.showAsk && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={form.buttonConfig.askLabel}
+                    onChange={(e) => updateButtonConfig({ askLabel: e.target.value })}
+                    placeholder="Default: Ask Question"
+                    className="input-obsidian py-1.5 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={form.buttonConfig.askEmoji}
+                    onChange={(e) => updateButtonConfig({ askEmoji: e.target.value })}
+                    placeholder="Emoji (default 🎫)"
+                    className="input-obsidian py-1.5 text-xs"
+                  />
+                  <select
+                    value={form.buttonConfig.askStyle}
+                    onChange={(e) =>
+                      updateButtonConfig({
+                        askStyle: e.target.value as ProductButtonTone,
+                      })
+                    }
+                    className="input-obsidian py-1.5 text-xs"
+                  >
+                    <option value="primary">Color: Blurple</option>
+                    <option value="secondary">Color: Grey</option>
+                    <option value="success">Color: Green</option>
+                    <option value="danger">Color: Red</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* Button 3: Link / Guide */}
+            <div className="rounded-lg border border-white/8 bg-[#12151d] p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-zinc-200">
+                  3. Requirements / Guide Link Button
+                </span>
+                <select
+                  value={form.buttonConfig.linkMode}
+                  onChange={(e) =>
+                    updateButtonConfig({
+                      linkMode: e.target.value as ProductLinkMode,
+                    })
+                  }
+                  className="input-obsidian w-52 py-1 text-xs"
+                >
+                  <option value="auto_requirements">Auto (#Requirements Channel)</option>
+                  <option value="channel">Custom Discord Channel</option>
+                  <option value="url">Custom Website / Guide URL</option>
+                  <option value="hidden">Hidden (Don&apos;t Show)</option>
+                </select>
+              </div>
+              {form.buttonConfig.linkMode !== 'hidden' && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={form.buttonConfig.linkLabel}
+                    onChange={(e) => updateButtonConfig({ linkLabel: e.target.value })}
+                    placeholder="Default: Requirements"
+                    className="input-obsidian py-1.5 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={form.buttonConfig.linkEmoji}
+                    onChange={(e) => updateButtonConfig({ linkEmoji: e.target.value })}
+                    placeholder="Emoji (default 🛠️)"
+                    className="input-obsidian py-1.5 text-xs"
+                  />
+                  {form.buttonConfig.linkMode === 'channel' ? (
+                    <select
+                      value={form.buttonConfig.linkTarget}
+                      onChange={(e) => updateButtonConfig({ linkTarget: e.target.value })}
+                      className="input-obsidian py-1.5 text-xs"
+                    >
+                      <option value="">Choose Discord channel...</option>
+                      {textChannels.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          #{c.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : form.buttonConfig.linkMode === 'url' ? (
+                    <input
+                      type="url"
+                      value={form.buttonConfig.linkTarget}
+                      onChange={(e) => updateButtonConfig({ linkTarget: e.target.value })}
+                      placeholder="https://..."
+                      className="input-obsidian py-1.5 text-xs"
+                    />
+                  ) : (
+                    <div className="flex items-center rounded-md border border-white/5 bg-[#0e1015] px-2.5 text-[11px] text-zinc-500">
+                      Uses mapped #Requirements
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="space-y-1.5">
@@ -581,7 +968,9 @@ export default function ShopClient({
             <DiscordCardPreview
               brandName={state.config.brandName}
               accentHex={form.accentHex}
-              eyebrow={`${form.category} • ${statusMeta.dot} ${statusMeta.label.toUpperCase()}`}
+              eyebrow={`${form.category} • ${statusMeta.dot} ${statusMeta.label.toUpperCase()} • ${
+                isFree ? '🎁 FREE' : '💳 PAID'
+              }`}
               title={form.title || 'Untitled Product'}
               subtitle={form.promoText || `License: ${form.license} • Delivery: ${form.delivery}`}
               thumbnailUrl={form.thumbnailUrl}
@@ -590,7 +979,7 @@ export default function ShopClient({
                 ...(form.plans.length
                   ? [
                       {
-                        heading: 'Pricing Plans',
+                        heading: isFree ? 'Free Access' : 'Pricing Plans',
                         body: form.plans.map((p) => `• ${p.label}: ${p.price}`).join('\n'),
                       },
                     ]
@@ -604,12 +993,17 @@ export default function ShopClient({
                     ]
                   : []),
               ]}
-              buttons={[
-                { label: 'Buy Now (Open Ticket)', tone: 'success' },
-                { label: 'Setup Guide', tone: 'secondary' },
-              ]}
+              buttons={previewButtons}
               footerText={form.footerText || state.config.brandName}
             />
+            <div className="rounded-lg border border-white/8 bg-[#111318] p-3 text-[11px] text-zinc-400 space-y-1">
+              <p className="font-medium text-zinc-200">
+                Current Mode: {isFree ? '🎁 Free Instant Delivery' : '💳 Paid Ticket + Admin Deliver'}
+              </p>
+              <p>
+                Package: {form.packageUrl ? '✅ Build attached & ready for automatic Discord drop' : '⚠️ No package file attached yet'}
+              </p>
+            </div>
           </div>
         </div>
       </div>

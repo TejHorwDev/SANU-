@@ -1,6 +1,6 @@
 import { callBotBridge, getBotHealthSnapshot } from './botBridge';
 import { ensureDashboardDb, ensureGuildConfigRow } from './db';
-import { intToHexColor } from './shared';
+import { intToHexColor, normalizeButtonConfigClient } from './shared';
 
 export interface GuildEntityChannel {
   id: string;
@@ -40,6 +40,7 @@ export async function fetchDashboardState(guildId: string) {
     guidesRes,
     ticketsRes,
     ordersRes,
+    deliveriesRes,
     reviewsRes,
     musicRes,
     mediaRes,
@@ -53,6 +54,9 @@ export async function fetchDashboardState(guildId: string) {
       guildId,
     ]),
     pool.query(`SELECT * FROM client_orders WHERE guild_id = $1 ORDER BY created_at DESC LIMIT 100`, [
+      guildId,
+    ]),
+    pool.query(`SELECT * FROM product_deliveries WHERE guild_id = $1 ORDER BY created_at DESC LIMIT 100`, [
       guildId,
     ]),
     pool.query(`SELECT * FROM reviews WHERE guild_id = $1 ORDER BY created_at DESC LIMIT 100`, [
@@ -137,11 +141,20 @@ export async function fetchDashboardState(guildId: string) {
     category: String(row.category),
     license: String(row.license),
     status: String(row.status),
+    distributionMode: (String(row.distribution_mode ?? 'paid') === 'free' ? 'free' : 'paid') as
+      | 'paid'
+      | 'free',
     promoText: (row.promo_text as string | null) ?? null,
     plans: Array.isArray(row.plans_json)
       ? (row.plans_json as Array<{ label: string; price: string }>)
       : [],
     delivery: String(row.delivery),
+    packageUrl: (row.package_url as string | null) ?? null,
+    packageNotes: (row.package_notes as string | null) ?? null,
+    deliveryTarget: String(row.delivery_target ?? 'auto'),
+    grantRoleId: (row.grant_role_id as string | null) ?? null,
+    requiredRoleId: (row.required_role_id as string | null) ?? null,
+    buttonConfig: normalizeButtonConfigClient(row.button_config_json),
     features: Array.isArray(row.features_json) ? (row.features_json as string[]) : [],
     included: (row.included as string | null) ?? null,
     requirements: (row.requirements as string | null) ?? null,
@@ -202,8 +215,24 @@ export async function fetchDashboardState(guildId: string) {
     paymentMethod: (row.payment_method as string | null) ?? null,
     ticketId: row.ticket_id ? Number(row.ticket_id) : null,
     proofMessageId: (row.proof_message_id as string | null) ?? null,
+    licenseKey: (row.license_key as string | null) ?? null,
     status: String(row.status),
     expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null,
+    createdAt: new Date(row.created_at).toISOString(),
+  }));
+
+  const deliveries = deliveriesRes.rows.map((row) => ({
+    id: Number(row.id),
+    productSlug: String(row.product_slug),
+    userId: String(row.user_id),
+    deliveryType: String(row.delivery_type),
+    orderId: row.order_id ? Number(row.order_id) : null,
+    ticketId: row.ticket_id ? Number(row.ticket_id) : null,
+    packageFilename: (row.package_filename as string | null) ?? null,
+    licenseKey: (row.license_key as string | null) ?? null,
+    channelDelivered: Boolean(row.channel_delivered),
+    dmDelivered: Boolean(row.dm_delivered),
+    deliveredBy: (row.delivered_by as string | null) ?? null,
     createdAt: new Date(row.created_at).toISOString(),
   }));
 
@@ -271,6 +300,7 @@ export async function fetchDashboardState(guildId: string) {
     guides,
     tickets,
     orders,
+    deliveries,
     reviews,
     music,
     media,
@@ -279,6 +309,7 @@ export async function fetchDashboardState(guildId: string) {
       totalOrders: orders.length,
       openTickets,
       totalTickets: tickets.length,
+      totalDeliveries: deliveries.length,
       reviewCount,
       avgRating,
       productCount: products.length,

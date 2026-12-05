@@ -12,7 +12,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { formatBytes, isVideoSource, resolveWebMediaSrc } from '@/lib/shared';
+import { formatBytes, isVideoSource, isVisualMediaAsset, resolveWebMediaSrc } from '@/lib/shared';
 
 export interface MediaAssetItem {
   id: string;
@@ -100,6 +100,7 @@ export default function MediaPickerField({
   }
 
   const filteredItems = liveItems.filter((item) => {
+    if (!isVisualMediaAsset(item)) return false;
     if (!allowVideo && item.mimeType.startsWith('video/')) return false;
     if (filterKind === 'gif' && item.mimeType !== 'image/gif') return false;
     if (

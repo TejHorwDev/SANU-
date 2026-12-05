@@ -32,6 +32,7 @@ import { registerCommands } from './loaders/commandLoader.js';
 import { registerEvents } from './loaders/eventLoader.js';
 import { startBotControlServer } from './server/botControlServer.js';
 import type { HealthServerHandle } from './server/health.js';
+import { DeliveryService } from './services/deliveryService.js';
 import { GuideService } from './services/guideService.js';
 import { GuildConfigService } from './services/guildConfigService.js';
 import { MediaService } from './services/mediaService.js';
@@ -65,6 +66,7 @@ async function bootstrap(): Promise<void> {
     client.productService = new ProductService(dbHandle.db);
     client.ticketService = new TicketService(dbHandle.db);
     client.orderService = new OrderService(dbHandle.db);
+    client.deliveryService = new DeliveryService(dbHandle.db);
     client.reviewService = new ReviewService(dbHandle.db);
     setMusicCardMediaService(client.mediaService);
     setDbMediaBinaryLoader(async (id) => {

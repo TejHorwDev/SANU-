@@ -97,6 +97,7 @@ export class OrderService {
     paymentMethod?: string | null;
     ticketId?: number | null;
     proofMessageId?: string | null;
+    licenseKey?: string | null;
     expiresAt?: Date | null;
     status?: OrderStatus;
     createdAt?: Date;
@@ -113,6 +114,7 @@ export class OrderService {
         paymentMethod: input.paymentMethod?.trim() || null,
         ticketId: input.ticketId ?? null,
         proofMessageId: input.proofMessageId ?? null,
+        licenseKey: input.licenseKey?.trim() || null,
         status: input.status ?? 'active',
         expiresAt: input.expiresAt ?? null,
         ...(input.createdAt ? { createdAt: input.createdAt } : {}),

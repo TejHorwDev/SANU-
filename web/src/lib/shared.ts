@@ -85,6 +85,72 @@ export const PRODUCT_STATUS_OPTIONS = [
   { value: 'discontinued', label: 'Discontinued', dot: '⚫', colorClass: 'text-zinc-400 bg-zinc-500/10 border-zinc-500/20' },
 ] as const;
 
+export type ProductButtonTone = 'success' | 'primary' | 'secondary' | 'danger';
+export type ProductLinkMode = 'auto_requirements' | 'channel' | 'url' | 'hidden';
+
+export interface ProductButtonConfigClient {
+  showPrimary: boolean;
+  primaryLabel: string;
+  primaryEmoji: string;
+  primaryStyle: ProductButtonTone;
+  showAsk: boolean;
+  askLabel: string;
+  askEmoji: string;
+  askStyle: ProductButtonTone;
+  linkMode: ProductLinkMode;
+  linkLabel: string;
+  linkEmoji: string;
+  linkTarget: string;
+}
+
+export function normalizeButtonConfigClient(raw: unknown): ProductButtonConfigClient {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const tone = (v: unknown, fb: ProductButtonTone): ProductButtonTone =>
+    v === 'success' || v === 'primary' || v === 'secondary' || v === 'danger' ? v : fb;
+  const lm = (v: unknown): ProductLinkMode =>
+    v === 'channel' || v === 'url' || v === 'hidden' ? v : 'auto_requirements';
+
+  return {
+    showPrimary: obj.showPrimary !== false,
+    primaryLabel: typeof obj.primaryLabel === 'string' ? obj.primaryLabel : '',
+    primaryEmoji: typeof obj.primaryEmoji === 'string' ? obj.primaryEmoji : '',
+    primaryStyle: tone(obj.primaryStyle, 'success'),
+    showAsk: obj.showAsk !== false,
+    askLabel: typeof obj.askLabel === 'string' ? obj.askLabel : '',
+    askEmoji: typeof obj.askEmoji === 'string' ? obj.askEmoji : '',
+    askStyle: tone(obj.askStyle, 'primary'),
+    linkMode: lm(obj.linkMode),
+    linkLabel: typeof obj.linkLabel === 'string' ? obj.linkLabel : '',
+    linkEmoji: typeof obj.linkEmoji === 'string' ? obj.linkEmoji : '',
+    linkTarget: typeof obj.linkTarget === 'string' ? obj.linkTarget : '',
+  };
+}
+
+export function isVisualMediaAsset(asset: { mimeType: string; tag?: string }): boolean {
+  if (asset.tag === 'package') return false;
+  return asset.mimeType.startsWith('image/') || asset.mimeType.startsWith('video/');
+}
+
+export function isFreePlanPrice(price: string | null | undefined): boolean {
+  const p = String(price ?? '').trim().toLowerCase();
+  return p === 'free' || p === '$0' || p === '0' || p === '₹0' || p === 'free!';
+}
+
+export function inferDurationFromPlanLabel(label: string | null | undefined): string {
+  const lower = String(label ?? '').toLowerCase();
+  if (!lower) return '30d';
+  if (lower.includes('life') || lower.includes('perm') || lower.includes('free')) return 'lifetime';
+  const dayMatch = lower.match(/(\d+)\s*d(ay|ays)?/);
+  if (dayMatch) return `${dayMatch[1]}d`;
+  const weekMatch = lower.match(/(\d+)\s*w(eek|k|eeks)?/);
+  if (weekMatch) return `${Number(weekMatch[1]) * 7}d`;
+  const monthMatch = lower.match(/(\d+)\s*m(o|onth|onths)?/);
+  if (monthMatch) return `${monthMatch[1]}m`;
+  const yearMatch = lower.match(/(\d+)\s*y(r|ear|ears)?/);
+  if (yearMatch) return `${yearMatch[1]}y`;
+  return '30d';
+}
+
 export const PANEL_DEFAULTS = {
   welcome: {
     title: 'WELCOME TO THE SERVER',

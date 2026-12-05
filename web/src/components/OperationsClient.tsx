@@ -2,8 +2,10 @@
 
 import { useState } from 'react';
 import {
+  CheckCircle2,
   Clock,
   FileText,
+  Package,
   Plus,
   Receipt,
   RefreshCw,
@@ -16,13 +18,17 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type { DashboardState } from '@/lib/dashboardData';
-import { intToHexColor, PANEL_DEFAULTS } from '@/lib/shared';
+import {
+  inferDurationFromPlanLabel,
+  intToHexColor,
+  PANEL_DEFAULTS,
+} from '@/lib/shared';
 import ColorControlField from './ColorControlField';
 import DashboardShell from './DashboardShell';
 import MediaPickerField, { type MediaAssetItem } from './MediaPickerModal';
 import ToastBar, { type ToastNotice } from './ToastBar';
 
-type OpsTab = 'orders' | 'tickets' | 'proofs' | 'reviews';
+type OpsTab = 'orders' | 'deliveries' | 'tickets' | 'proofs' | 'reviews';
 
 export default function OperationsClient({
   initialState,
@@ -40,17 +46,30 @@ export default function OperationsClient({
 
   const globalHex = state.config.globalAccentHex;
 
-  // Grant order form
+  // Grant order + direct delivery form
+  const firstProduct = initialState.products[0];
   const [grantForm, setGrantForm] = useState({
     userId: '',
-    productSlug: initialState.products[0]?.slug ?? '',
-    planLabel: initialState.products[0]?.plans[0]?.label ?? '30 Days',
-    durationRaw: '30d',
-    amountText: initialState.products[0]?.plans[0]?.price ?? '$15',
+    productSlug: firstProduct?.slug ?? '',
+    planLabel: firstProduct?.plans[0]?.label ?? '30 Days',
+    durationRaw: inferDurationFromPlanLabel(firstProduct?.plans[0]?.label ?? '30d'),
+    amountText: firstProduct?.plans[0]?.price ?? '$15',
     paymentMethod: 'UPI / Card / Crypto',
+    licenseKey: '',
+    customMessage: '',
+    deliveryTarget: 'auto',
+    deliverProduct: true,
     postProof: true,
     proofUrl: null as string | null,
   });
+
+  // Inline quick Paid & Deliver controls for open Purchase Tickets
+  const [ticketDeliverKey, setTicketDeliverKey] = useState('');
+  const [ticketDeliverNote, setTicketDeliverNote] = useState('');
+  const [ticketDeliverTarget, setTicketDeliverTarget] = useState('ticket_and_dm');
+  const [ticketDeliverDuration, setTicketDeliverDuration] = useState('30d');
+  const [ticketDeliverProof, setTicketDeliverProof] = useState(true);
+  const [quickTicketSlug, setQuickTicketSlug] = useState<Record<number, string>>({});
 
   // Renew duration per order inline
   const [renewDuration, setRenewDuration] = useState('30d');
@@ -136,7 +155,10 @@ export default function OperationsClient({
         setNotice({ type: 'error', message: json.error || 'Operation failed' });
         return;
       }
-      setNotice({ type: 'success', message: json.warning || successMsg });
+      setNotice({
+        type: 'success',
+        message: json.warning ? `${successMsg} (${json.warning})` : successMsg,
+      });
       await refreshState();
     } finally {
       setBusy(false);
@@ -181,9 +203,30 @@ export default function OperationsClient({
   }
 
   const selectedTicket = state.tickets.find((t) => t.id === selectedTicketId) ?? state.tickets[0];
+  const pendingPurchaseTickets = state.tickets.filter(
+    (t) => t.status !== 'closed' && (t.category === 'purchase' || Boolean(t.productSlug)),
+  );
+
+  function getProductBySlug(slug: string | null | undefined) {
+    if (!slug) return undefined;
+    return state.products.find((p) => p.slug === slug);
+  }
+
+  function handleGrantProductChange(nextSlug: string) {
+    const pr = getProductBySlug(nextSlug);
+    const firstPlan = pr?.plans[0];
+    setGrantForm((p) => ({
+      ...p,
+      productSlug: nextSlug,
+      planLabel: firstPlan?.label ?? p.planLabel,
+      amountText: firstPlan?.price ?? p.amountText,
+      durationRaw: inferDurationFromPlanLabel(firstPlan?.label ?? p.durationRaw),
+    }));
+  }
 
   const TABS: Array<{ key: OpsTab; label: string; count: number; icon: React.ComponentType<{ className?: string }> }> = [
     { key: 'orders', label: 'Client Orders', count: state.orders.length, icon: UserCheck },
+    { key: 'deliveries', label: 'Deliveries & Claims', count: state.deliveries.length, icon: Package },
     { key: 'tickets', label: 'Tickets & Transcripts', count: state.tickets.length, icon: Ticket },
     { key: 'proofs', label: 'Payment Proofs', count: state.orders.filter((o) => o.proofMessageId).length, icon: Receipt },
     { key: 'reviews', label: 'Verified Reviews', count: state.reviews.length, icon: Star },
@@ -233,10 +276,150 @@ export default function OperationsClient({
       {/* CLIENT ORDERS */}
       {tab === 'orders' && (
         <div className="space-y-6">
+          {/* Open Purchase Tickets awaiting Paid Confirmation */}
+          {pendingPurchaseTickets.length > 0 && (
+            <div className="card-obsidian p-5 space-y-3 border-emerald-500/20">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                  <h2 className="text-sm font-semibold text-zinc-100">
+                    Pending Purchase Tickets — One-Click Mark Paid &amp; Deliver
+                  </h2>
+                </div>
+                <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
+                  {pendingPurchaseTickets.length} open
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <input
+                  type="text"
+                  value={ticketDeliverKey}
+                  onChange={(e) => setTicketDeliverKey(e.target.value)}
+                  placeholder="Optional License Key / Access Token"
+                  className="input-obsidian font-mono text-xs"
+                />
+                <input
+                  type="text"
+                  value={ticketDeliverNote}
+                  onChange={(e) => setTicketDeliverNote(e.target.value)}
+                  placeholder="Optional custom delivery note for buyer"
+                  className="input-obsidian text-xs"
+                />
+                <div className="flex items-center gap-2">
+                  <select
+                    value={ticketDeliverTarget}
+                    onChange={(e) => setTicketDeliverTarget(e.target.value)}
+                    className="input-obsidian text-xs"
+                  >
+                    <option value="ticket_and_dm">Send to Ticket + DM</option>
+                    <option value="ticket_only">Send to Ticket Only</option>
+                    <option value="dm_only">Send to DM Only</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {pendingPurchaseTickets.map((t) => {
+                  const chosenSlug =
+                    quickTicketSlug[t.id] ?? t.productSlug ?? state.products[0]?.slug ?? '';
+                  const matchedProd = getProductBySlug(chosenSlug);
+                  const inferredDuration = inferDurationFromPlanLabel(t.planLabel);
+                  const alreadyGranted = state.orders.some((o) => o.ticketId === t.id && o.status === 'active');
+
+                  return (
+                    <div
+                      key={t.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0e1015] p-3 text-xs"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-zinc-100">
+                            Ticket #{String(t.ticketNumber).padStart(4, '0')}
+                          </span>
+                          <span className="font-mono text-zinc-300">User: {t.userId}</span>
+                          {t.paymentMethod && (
+                            <span className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                              {t.paymentMethod}
+                            </span>
+                          )}
+                          {alreadyGranted && (
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                              Order Active
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-zinc-400">
+                          Plan: <span className="text-zinc-200">{t.planLabel || 'Standard'}</span> •
+                          Package:{' '}
+                          {matchedProd?.packageUrl ? (
+                            <span className="text-emerald-400">Ready ({matchedProd.title})</span>
+                          ) : (
+                            <span className="text-amber-300">No file attached (role/proof only)</span>
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!t.productSlug && state.products.length > 0 && (
+                          <select
+                            value={chosenSlug}
+                            onChange={(e) =>
+                              setQuickTicketSlug((prev) => ({ ...prev, [t.id]: e.target.value }))
+                            }
+                            className="input-obsidian w-36 py-1 text-xs"
+                          >
+                            {state.products.map((pr) => (
+                              <option key={pr.slug} value={pr.slug}>
+                                {pr.title}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy || !chosenSlug}
+                          onClick={() =>
+                            runOpsAction(
+                              {
+                                action: 'order_grant',
+                                userId: t.userId,
+                                productSlug: chosenSlug,
+                                planLabel: t.planLabel || matchedProd?.plans[0]?.label || 'Standard Access',
+                                durationRaw: inferredDuration,
+                                amountText:
+                                  matchedProd?.plans.find((pl) => t.planLabel?.includes(pl.label))?.price ??
+                                  matchedProd?.plans[0]?.price ??
+                                  null,
+                                paymentMethod: t.paymentMethod || 'Ticket Purchase',
+                                ticketId: t.id,
+                                ticketChannelId: t.channelId,
+                                licenseKey: ticketDeliverKey,
+                                customMessage: ticketDeliverNote,
+                                deliverProduct: true,
+                                deliveryTarget: ticketDeliverTarget,
+                                postProof: ticketDeliverProof,
+                              },
+                              `Marked Ticket #${t.ticketNumber} Paid, granted role & delivered ${chosenSlug} to user!`,
+                            )
+                          }
+                          className="btn-primary px-3 py-1.5 text-xs"
+                        >
+                          <Package className="h-3.5 w-3.5" />
+                          <span>Mark Paid &amp; Deliver</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="card-obsidian p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-zinc-100">
-                Grant Client License &amp; Role
+                Grant Client License &amp; Deliver Product
               </h2>
               <button
                 type="button"
@@ -270,12 +453,12 @@ export default function OperationsClient({
                 {state.products.length > 0 ? (
                   <select
                     value={grantForm.productSlug}
-                    onChange={(e) => setGrantForm((p) => ({ ...p, productSlug: e.target.value }))}
+                    onChange={(e) => handleGrantProductChange(e.target.value)}
                     className="input-obsidian text-xs"
                   >
                     {state.products.map((pr) => (
                       <option key={pr.slug} value={pr.slug}>
-                        {pr.title} ({pr.slug})
+                        {pr.title} ({pr.slug}) {pr.packageUrl ? '📦' : ''}
                       </option>
                     ))}
                   </select>
@@ -332,6 +515,47 @@ export default function OperationsClient({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-300">
+                  License Key / Token (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={grantForm.licenseKey}
+                  onChange={(e) => setGrantForm((p) => ({ ...p, licenseKey: e.target.value }))}
+                  placeholder="INDRA-XXXX-YYYY"
+                  className="input-obsidian font-mono text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-300">
+                  Custom Delivery Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={grantForm.customMessage}
+                  onChange={(e) => setGrantForm((p) => ({ ...p, customMessage: e.target.value }))}
+                  placeholder="Personal instructions sent privately"
+                  className="input-obsidian text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-300">Deliver Product Where?</label>
+                <select
+                  value={grantForm.deliveryTarget}
+                  onChange={(e) => setGrantForm((p) => ({ ...p, deliveryTarget: e.target.value }))}
+                  className="input-obsidian text-xs"
+                >
+                  <option value="auto">Auto (Open Ticket, else DM)</option>
+                  <option value="ticket_and_dm">Open Ticket + Buyer DM</option>
+                  <option value="dm_only">Buyer DM Only</option>
+                  <option value="ticket_only">Open Ticket Only</option>
+                  <option value="none">Don&apos;t send package file</option>
+                </select>
+              </div>
+            </div>
+
             <MediaPickerField
               label="Optional Payment Proof Media"
               value={grantForm.proofUrl}
@@ -342,15 +566,34 @@ export default function OperationsClient({
             />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={grantForm.postProof}
-                  onChange={(e) => setGrantForm((p) => ({ ...p, postProof: e.target.checked }))}
-                  className="h-4 w-4"
-                />
-                <span>Also publish receipt to #Payment-Proof</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={grantForm.deliverProduct}
+                    onChange={(e) =>
+                      setGrantForm((p) => ({ ...p, deliverProduct: e.target.checked }))
+                    }
+                    className="h-4 w-4"
+                  />
+                  <span>
+                    Send product build / key immediately (
+                    {getProductBySlug(grantForm.productSlug)?.packageUrl
+                      ? '📦 package ready'
+                      : 'notes/key only'}
+                    )
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={grantForm.postProof}
+                    onChange={(e) => setGrantForm((p) => ({ ...p, postProof: e.target.checked }))}
+                    className="h-4 w-4"
+                  />
+                  <span>Publish to #Payment-Proof</span>
+                </label>
+              </div>
 
               <button
                 type="button"
@@ -358,13 +601,17 @@ export default function OperationsClient({
                 onClick={() =>
                   runOpsAction(
                     { action: 'order_grant', ...grantForm },
-                    'Client order granted and Discord role assigned!',
+                    grantForm.deliverProduct
+                      ? 'Client order marked Paid, Discord role assigned, and product delivered!'
+                      : 'Client order granted and Discord role assigned!',
                   )
                 }
                 className="btn-primary"
               >
                 <Plus className="h-4 w-4" />
-                <span>Grant License Now</span>
+                <span>
+                  {grantForm.deliverProduct ? 'Mark Paid & Deliver Now' : 'Grant License Now'}
+                </span>
               </button>
             </div>
           </div>
@@ -391,7 +638,7 @@ export default function OperationsClient({
                     <th className="pb-2 font-medium">#</th>
                     <th className="pb-2 font-medium">User ID</th>
                     <th className="pb-2 font-medium">Product</th>
-                    <th className="pb-2 font-medium">Plan</th>
+                    <th className="pb-2 font-medium">Plan &amp; Key</th>
                     <th className="pb-2 font-medium">Expires</th>
                     <th className="pb-2 font-medium">Status</th>
                     <th className="pb-2 text-right font-medium">Actions</th>
@@ -405,68 +652,181 @@ export default function OperationsClient({
                       </td>
                     </tr>
                   ) : (
-                    state.orders.map((ord) => (
-                      <tr key={ord.id}>
-                        <td className="py-2.5 font-mono text-zinc-400">#{ord.id}</td>
-                        <td className="py-2.5 font-mono text-zinc-200">{ord.userId}</td>
-                        <td className="py-2.5 font-medium text-zinc-100">{ord.productSlug}</td>
-                        <td className="py-2.5 text-zinc-400">{ord.planLabel}</td>
-                        <td className="py-2.5 text-zinc-400">
-                          {ord.expiresAt
-                            ? new Date(ord.expiresAt).toLocaleDateString()
-                            : 'Lifetime'}
-                        </td>
-                        <td className="py-2.5">
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium uppercase ${
-                              ord.status === 'active'
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : 'bg-rose-500/15 text-rose-300'
-                            }`}
-                          >
-                            {ord.status}
-                          </span>
-                        </td>
-                        <td className="py-2.5 text-right space-x-1.5">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              runOpsAction(
-                                {
-                                  action: 'order_renew',
-                                  orderId: ord.id,
-                                  durationRaw: renewDuration,
-                                },
-                                `Renewed order #${ord.id} (${renewDuration}).`,
-                              )
-                            }
-                            className="btn-secondary px-2 py-1 text-[11px]"
-                          >
-                            <RefreshCw className="h-3 w-3" />
-                            <span>Renew</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              runOpsAction(
-                                { action: 'order_revoke', orderId: ord.id },
-                                `Revoked order #${ord.id}.`,
-                              )
-                            }
-                            className="btn-danger px-2 py-1 text-[11px]"
-                          >
-                            <ShieldAlert className="h-3 w-3" />
-                            <span>Revoke</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                    state.orders.map((ord) => {
+                      const orderDeliveries = state.deliveries.filter((d) => d.orderId === ord.id);
+                      const matchedProd = getProductBySlug(ord.productSlug);
+                      return (
+                        <tr key={ord.id}>
+                          <td className="py-2.5 font-mono text-zinc-400">#{ord.id}</td>
+                          <td className="py-2.5 font-mono text-zinc-200">{ord.userId}</td>
+                          <td className="py-2.5 font-medium text-zinc-100">{ord.productSlug}</td>
+                          <td className="py-2.5 text-zinc-400">
+                            <span>{ord.planLabel}</span>
+                            {ord.licenseKey && (
+                              <span className="ml-1.5 rounded bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                                🔑 {ord.licenseKey}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 text-zinc-400">
+                            {ord.expiresAt
+                              ? new Date(ord.expiresAt).toLocaleDateString()
+                              : 'Lifetime'}
+                          </td>
+                          <td className="py-2.5 space-x-1">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium uppercase ${
+                                ord.status === 'active'
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : 'bg-rose-500/15 text-rose-300'
+                              }`}
+                            >
+                              {ord.status}
+                            </span>
+                            {orderDeliveries.length > 0 && (
+                              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">
+                                Sent ×{orderDeliveries.length}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                            {ord.status === 'active' &&
+                              (matchedProd?.packageUrl || matchedProd?.packageNotes || ord.licenseKey) && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    runOpsAction(
+                                      { action: 'order_deliver', orderId: ord.id },
+                                      `Delivered ${ord.productSlug} package to user ${ord.userId}!`,
+                                    )
+                                  }
+                                  className="btn-secondary px-2 py-1 text-[11px]"
+                                  title="Send / re-send latest build & license key to user"
+                                >
+                                  <Package className="h-3 w-3 text-emerald-400" />
+                                  <span>Deliver</span>
+                                </button>
+                              )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                runOpsAction(
+                                  {
+                                    action: 'order_renew',
+                                    orderId: ord.id,
+                                    durationRaw: renewDuration,
+                                  },
+                                  `Renewed order #${ord.id} (${renewDuration}).`,
+                                )
+                              }
+                              className="btn-secondary px-2 py-1 text-[11px]"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              <span>Renew</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                runOpsAction(
+                                  { action: 'order_revoke', orderId: ord.id },
+                                  `Revoked order #${ord.id}.`,
+                                )
+                              }
+                              className="btn-danger px-2 py-1 text-[11px]"
+                            >
+                              <ShieldAlert className="h-3 w-3" />
+                              <span>Revoke</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* DELIVERIES & FREE CLAIMS AUDIT LOG */}
+      {tab === 'deliveries' && (
+        <div className="card-obsidian p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-100">
+                Product Deliveries &amp; Free Claims Log
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Tracks every free Get Product claim and every paid package delivery sent via Discord channel or DM.
+              </p>
+            </div>
+            <span className="font-mono text-xs text-zinc-400">
+              {state.deliveries.length} recorded
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/8 text-zinc-500">
+                  <th className="pb-2 font-medium">#</th>
+                  <th className="pb-2 font-medium">Type</th>
+                  <th className="pb-2 font-medium">User ID</th>
+                  <th className="pb-2 font-medium">Product</th>
+                  <th className="pb-2 font-medium">Package</th>
+                  <th className="pb-2 font-medium">Destination</th>
+                  <th className="pb-2 font-medium">By</th>
+                  <th className="pb-2 font-medium">Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/6">
+                {state.deliveries.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-zinc-500">
+                      No product downloads or deliveries yet.
+                    </td>
+                  </tr>
+                ) : (
+                  state.deliveries.map((del) => (
+                    <tr key={del.id}>
+                      <td className="py-2.5 font-mono text-zinc-400">#{del.id}</td>
+                      <td className="py-2.5">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-medium uppercase ${
+                            del.deliveryType === 'free_claim'
+                              ? 'bg-sky-500/15 text-sky-300'
+                              : 'bg-emerald-500/15 text-emerald-300'
+                          }`}
+                        >
+                          {del.deliveryType === 'free_claim' ? '🎁 Free' : '💳 Paid'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 font-mono text-zinc-200">{del.userId}</td>
+                      <td className="py-2.5 font-medium text-zinc-100">{del.productSlug}</td>
+                      <td className="py-2.5 font-mono text-zinc-400">
+                        {del.packageFilename || 'Notes/Key'}
+                      </td>
+                      <td className="py-2.5 text-zinc-400">
+                        {[
+                          del.channelDelivered ? 'Channel' : null,
+                          del.dmDelivered ? 'DM' : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' + ') || 'Logged'}
+                      </td>
+                      <td className="py-2.5 text-zinc-400">{del.deliveredBy || '—'}</td>
+                      <td className="py-2.5 text-zinc-500">
+                        {new Date(del.createdAt).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
@@ -488,7 +848,10 @@ export default function OperationsClient({
                       <button
                         key={t.id}
                         type="button"
-                        onClick={() => setSelectedTicketId(t.id)}
+                        onClick={() => {
+                          setSelectedTicketId(t.id);
+                          setTicketDeliverDuration(inferDurationFromPlanLabel(t.planLabel));
+                        }}
                         className={`w-full rounded-lg border p-3 text-left text-xs transition-colors ${
                           selected
                             ? 'border-white/35 bg-[#171a22]'
@@ -562,6 +925,110 @@ export default function OperationsClient({
                     {selectedTicket.transcriptText ||
                       'Transcript text will populate once closed or archived in Discord.'}
                   </pre>
+                  {selectedTicket.status !== 'closed' && (
+                    <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-emerald-300">
+                          💳 Mark Ticket Paid &amp; Deliver Product Package
+                        </span>
+                        <span className="font-mono text-[11px] text-zinc-400">
+                          Product:{' '}
+                          {quickTicketSlug[selectedTicket.id] ??
+                            selectedTicket.productSlug ??
+                            state.products[0]?.slug ??
+                            '—'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <input
+                          type="text"
+                          value={ticketDeliverKey}
+                          onChange={(e) => setTicketDeliverKey(e.target.value)}
+                          placeholder="License Key / Token (optional)"
+                          className="input-obsidian py-1.5 font-mono text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={ticketDeliverDuration}
+                          onChange={(e) => setTicketDeliverDuration(e.target.value)}
+                          placeholder="Duration (30d / lifetime)"
+                          className="input-obsidian py-1.5 text-xs"
+                        />
+                        <select
+                          value={ticketDeliverTarget}
+                          onChange={(e) => setTicketDeliverTarget(e.target.value)}
+                          className="input-obsidian py-1.5 text-xs"
+                        >
+                          <option value="ticket_and_dm">Deliver to Ticket + DM</option>
+                          <option value="ticket_only">Deliver to Ticket Only</option>
+                          <option value="dm_only">Deliver to DM Only</option>
+                        </select>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={ticketDeliverProof}
+                            onChange={(e) => setTicketDeliverProof(e.target.checked)}
+                            className="h-3.5 w-3.5"
+                          />
+                          <span>Publish receipt to #Payment-Proof</span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={
+                            busy ||
+                            !(
+                              quickTicketSlug[selectedTicket.id] ??
+                              selectedTicket.productSlug ??
+                              state.products[0]?.slug
+                            )
+                          }
+                          onClick={() => {
+                            const slug =
+                              quickTicketSlug[selectedTicket.id] ??
+                              selectedTicket.productSlug ??
+                              state.products[0]?.slug ??
+                              '';
+                            const pr = getProductBySlug(slug);
+                            void runOpsAction(
+                              {
+                                action: 'order_grant',
+                                userId: selectedTicket.userId,
+                                productSlug: slug,
+                                planLabel:
+                                  selectedTicket.planLabel ||
+                                  pr?.plans[0]?.label ||
+                                  'Standard Access',
+                                durationRaw:
+                                  ticketDeliverDuration.trim() ||
+                                  inferDurationFromPlanLabel(selectedTicket.planLabel),
+                                amountText:
+                                  pr?.plans.find((pl) =>
+                                    selectedTicket.planLabel?.includes(pl.label),
+                                  )?.price ??
+                                  pr?.plans[0]?.price ??
+                                  null,
+                                paymentMethod: selectedTicket.paymentMethod || 'Ticket Purchase',
+                                ticketId: selectedTicket.id,
+                                ticketChannelId: selectedTicket.channelId,
+                                licenseKey: ticketDeliverKey,
+                                customMessage: ticketDeliverNote,
+                                deliverProduct: true,
+                                deliveryTarget: ticketDeliverTarget,
+                                postProof: ticketDeliverProof,
+                              },
+                              `Marked Ticket #${selectedTicket.ticketNumber} Paid, granted role & delivered ${slug}!`,
+                            );
+                          }}
+                          className="btn-primary px-3 py-1.5 text-xs"
+                        >
+                          <Package className="h-3.5 w-3.5" />
+                          <span>Mark Paid &amp; Deliver Now</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </>
               ) : (
                 <p className="py-12 text-center text-xs text-zinc-500">

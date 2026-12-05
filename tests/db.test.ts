@@ -42,6 +42,7 @@ describe('PostgreSQL schema, GuildConfigService, and PanelService (PGlite)', () 
       'managed_panels',
       'media_assets',
       'music_settings',
+      'product_deliveries',
       'products',
       'reviews',
       'tickets',

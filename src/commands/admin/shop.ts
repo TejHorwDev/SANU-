@@ -9,8 +9,13 @@ import {
   type StringSelectMenuInteraction,
 } from 'discord.js';
 import {
+  deliverProductToMember,
+} from '../../services/deliveryService.js';
+import {
   formatFeaturesText,
   formatPlansText,
+  isFreeDistributionProduct,
+  normalizeDistributionMode,
   parseFeaturesText,
   parsePlansText,
   PRODUCT_STATUS_CHOICES,
@@ -151,8 +156,78 @@ async function syncShopProductCard(
   return result;
 }
 
+const freeClaimCooldowns = new Map<string, number>();
+const FREE_CLAIM_COOLDOWN_MS = 10_000;
+
+async function handleFreeProductClaim(
+  interaction: ButtonInteraction,
+  client: BotClient,
+  product: ProductRow,
+): Promise<void> {
+  if (!interaction.inGuild() || !interaction.guild) return;
+
+  if (product.status !== 'available') {
+    await interaction.reply({
+      content: `**${product.title}** is currently marked **${product.status.toUpperCase()}**.`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  if (product.requiredRoleId) {
+    const member =
+      interaction.guild.members.cache.get(interaction.user.id) ??
+      (await interaction.guild.members.fetch(interaction.user.id).catch(() => null));
+    if (!member || !member.roles.cache.has(product.requiredRoleId)) {
+      await interaction.reply({
+        content: `🔒 You need the <@&${product.requiredRoleId}> role before claiming **${product.title}**.`,
+        flags: MessageFlags.Ephemeral,
+        allowedMentions: { parse: [] },
+      });
+      return;
+    }
+  }
+
+  const cooldownKey = `${interaction.guild.id}:${interaction.user.id}:${product.slug}`;
+  const lastClaim = freeClaimCooldowns.get(cooldownKey) ?? 0;
+  const remainingMs = lastClaim + FREE_CLAIM_COOLDOWN_MS - Date.now();
+  if (remainingMs > 0) {
+    await interaction.reply({
+      content: `⏳ Please wait ${Math.ceil(remainingMs / 1000)}s before requesting **${product.title}** again.`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const delivered = await deliverProductToMember(client, {
+    guild: interaction.guild,
+    product,
+    userId: interaction.user.id,
+    deliveryType: 'free_claim',
+    deliveredBy: 'self-claim',
+    ephemeralInteraction: interaction,
+  });
+
+  if (!delivered.ok) {
+    await interaction.editReply({
+      content: delivered.error || `Could not deliver **${product.title}** right now.`,
+    });
+    return;
+  }
+
+  freeClaimCooldowns.set(cooldownKey, Date.now());
+  if (freeClaimCooldowns.size > 500) {
+    const cutoff = Date.now() - FREE_CLAIM_COOLDOWN_MS;
+    for (const [k, ts] of freeClaimCooldowns.entries()) {
+      if (ts < cutoff) freeClaimCooldowns.delete(k);
+    }
+  }
+}
+
 /**
- * Handle Buy Now and Ask Question buttons on #SHOP cards.
+ * Handle Buy Now, Get Product (Free Claim), and Ask Question buttons on #SHOP cards.
  */
 export async function handleShopButton(
   interaction: ButtonInteraction,
@@ -166,6 +241,20 @@ export async function handleShopButton(
     return;
   }
 
+  if (interaction.customId.startsWith('shop:claim:')) {
+    const slug = interaction.customId.slice('shop:claim:'.length);
+    const product = await client.productService.getProduct(interaction.guildId, slug);
+    if (!product) {
+      await interaction.reply({
+        content: 'This product is no longer listed.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    await handleFreeProductClaim(interaction, client, product);
+    return;
+  }
+
   if (interaction.customId.startsWith('shop:buy:')) {
     const slug = interaction.customId.slice('shop:buy:'.length);
     const product = await client.productService.getProduct(interaction.guildId, slug);
@@ -174,6 +263,11 @@ export async function handleShopButton(
         content: 'This product is no longer listed.',
         flags: MessageFlags.Ephemeral,
       });
+      return;
+    }
+
+    if (isFreeDistributionProduct(product)) {
+      await handleFreeProductClaim(interaction, client, product);
       return;
     }
 
@@ -406,6 +500,15 @@ export const shopCommand: BotCommand = {
             .setName('accent')
             .setDescription('Accent stripe color theme')
             .addChoices(...ACCENT_CHOICES),
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('mode')
+            .setDescription('Distribution mode: Paid ticket checkout or Free instant Get Product')
+            .addChoices(
+              { name: '💳 Paid (Buy Now / Ticket)', value: 'paid' },
+              { name: '🎁 Free (Instant Get Product)', value: 'free' },
+            ),
         ),
     )
     .addSubcommand((sub) =>
@@ -660,6 +763,7 @@ export const shopCommand: BotCommand = {
       const targetChannelId =
         overrideChannel?.id ?? guildConfig?.shopChannels[slug] ?? existing?.channelId;
 
+      const modeRaw = interaction.options.getString('mode');
       const product = await client.productService.upsertProduct(ctx.guild.id, {
         slug,
         title,
@@ -669,6 +773,7 @@ export const shopCommand: BotCommand = {
         license: interaction.options.getString('license')?.trim() ?? existing?.license,
         delivery: interaction.options.getString('delivery')?.trim() ?? existing?.delivery,
         status: (interaction.options.getString('status') as ProductStatus | null) ?? undefined,
+        ...(modeRaw ? { distributionMode: normalizeDistributionMode(modeRaw) } : {}),
         promoText: interaction.options.getString('promo')?.trim() ?? existing?.promoText ?? null,
         included: interaction.options.getString('included')?.trim() ?? existing?.included ?? null,
         requirements:

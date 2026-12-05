@@ -73,11 +73,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, ...(bridge.data ?? {}) });
   }
 
-  const orderActionMap: Record<string, 'grant' | 'renew' | 'revoke' | 'sweep'> = {
+  const orderActionMap: Record<string, 'grant' | 'renew' | 'revoke' | 'sweep' | 'deliver'> = {
     order_grant: 'grant',
     order_renew: 'renew',
     order_revoke: 'revoke',
     order_sweep: 'sweep',
+    order_deliver: 'deliver',
   };
 
   const mapped = orderActionMap[action];
@@ -85,10 +86,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `Unknown operations action: ${action}` }, { status: 400 });
   }
 
+  const parsedOrderId = Number(body.orderId);
+  const parsedTicketId = Number(body.ticketId);
+
   const bridge = await callBotBridge('/internal/orders/action', 'POST', {
     guildId: auth.guildId,
     action: mapped,
-    orderId: typeof body.orderId === 'number' ? body.orderId : Number(body.orderId) || undefined,
+    orderId: Number.isFinite(parsedOrderId) && parsedOrderId > 0 ? parsedOrderId : undefined,
     userId: typeof body.userId === 'string' ? body.userId.trim() : undefined,
     productSlug: typeof body.productSlug === 'string' ? body.productSlug.trim() : undefined,
     planLabel: typeof body.planLabel === 'string' ? body.planLabel.trim() : undefined,
@@ -97,10 +101,36 @@ export async function POST(req: NextRequest) {
     paymentMethod: typeof body.paymentMethod === 'string' ? body.paymentMethod.trim() : null,
     postProof: Boolean(body.postProof),
     proofUrl: typeof body.proofUrl === 'string' ? body.proofUrl.trim() : null,
+    ticketId: Number.isFinite(parsedTicketId) && parsedTicketId > 0 ? parsedTicketId : null,
+    ticketChannelId:
+      typeof body.ticketChannelId === 'string' && body.ticketChannelId.trim()
+        ? body.ticketChannelId.trim()
+        : null,
+    licenseKey:
+      typeof body.licenseKey === 'string' && body.licenseKey.trim()
+        ? body.licenseKey.trim()
+        : null,
+    customMessage:
+      typeof body.customMessage === 'string' && body.customMessage.trim()
+        ? body.customMessage.trim()
+        : null,
+    deliverProduct: typeof body.deliverProduct === 'boolean' ? body.deliverProduct : true,
+    deliveryTarget:
+      typeof body.deliveryTarget === 'string' && body.deliveryTarget.trim()
+        ? body.deliveryTarget.trim()
+        : null,
+    deliveredByTag: auth.session.username,
   });
 
   if (!bridge.ok) {
     return NextResponse.json({ error: bridge.error || 'Order action failed' }, { status: 400 });
   }
-  return NextResponse.json({ ok: true, ...(bridge.data ?? {}) });
+  const deliveryObj = (bridge.data?.delivery ?? bridge.data?.delivered) as
+    | { warning?: string }
+    | undefined;
+  return NextResponse.json({
+    ok: true,
+    warning: deliveryObj?.warning ?? null,
+    ...(bridge.data ?? {}),
+  });
 }

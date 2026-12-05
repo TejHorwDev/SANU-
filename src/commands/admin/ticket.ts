@@ -12,6 +12,7 @@ import {
   formatTicketNumber,
   getTicketCategoryMeta,
 } from '../../services/ticketService.js';
+import { deliverProductToMember } from '../../services/deliveryService.js';
 import { grantClientOrderAndProof } from '../../services/orderWorkflow.js';
 import {
   claimPrivateTicket,
@@ -619,10 +620,34 @@ export async function handleTicketModal(
       });
     }
 
+    let deliveryNote = '';
+    const product = client.productService
+      ? await client.productService.getProduct(interaction.guild.id, granted.order.productSlug)
+      : null;
+    if (product && (product.packageUrl || product.packageNotes?.trim())) {
+      const delivered = await deliverProductToMember(client, {
+        guild: interaction.guild,
+        product,
+        userId: ticket.userId,
+        deliveryType: 'paid_order',
+        deliveredBy: interaction.user.tag,
+        order: granted.order,
+        ticketId: ticket.id,
+        ticketChannelId: channel?.id ?? ticket.channelId,
+      });
+      if (delivered.ok) {
+        const dests = [
+          delivered.channelDelivered ? 'ticket channel' : null,
+          delivered.dmDelivered ? 'DM' : null,
+        ].filter(Boolean);
+        deliveryNote = dests.length > 0 ? ` Delivered package to ${dests.join(' & ')}.` : '';
+      }
+    }
+
     await interaction.editReply({
       content: `Completed Order **#${granted.order.id}** for <@${ticket.userId}>.${
         granted.proofChannelId ? ` Logged proof in <#${granted.proofChannelId}>.` : ''
-      }`,
+      }${deliveryNote}`,
     });
   }
 }

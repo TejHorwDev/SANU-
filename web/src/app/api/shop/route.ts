@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { callBotBridge } from '@/lib/botBridge';
 import { ensureDashboardDb } from '@/lib/db';
 import { requireApiSession } from '@/lib/routeAuth';
-import { hexToIntColor, toSlugClient } from '@/lib/shared';
+import { hexToIntColor, normalizeButtonConfigClient, toSlugClient } from '@/lib/shared';
 
 export async function POST(req: NextRequest) {
   const auth = await requireApiSession();
@@ -17,7 +17,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Product title and slug are required' }, { status: 400 });
   }
 
-  const plans = Array.isArray(body.plans)
+  const distributionMode =
+    String(body.distributionMode ?? 'paid').trim().toLowerCase() === 'free' ? 'free' : 'paid';
+
+  let plans = Array.isArray(body.plans)
     ? body.plans
         .filter((p): p is { label: string; price: string } => Boolean(p && typeof p === 'object'))
         .map((p) => ({
@@ -28,7 +31,11 @@ export async function POST(req: NextRequest) {
     : [];
 
   if (plans.length === 0) {
-    return NextResponse.json({ error: 'Add at least one pricing plan' }, { status: 400 });
+    if (distributionMode === 'free') {
+      plans = [{ label: 'Instant Download', price: 'Free' }];
+    } else {
+      return NextResponse.json({ error: 'Add at least one pricing plan' }, { status: 400 });
+    }
   }
 
   const features = Array.isArray(body.features)
@@ -50,25 +57,79 @@ export async function POST(req: NextRequest) {
       ? body.channelId.trim()
       : null;
 
+  const grantRoleId =
+    typeof body.grantRoleId === 'string' && /^\d{17,20}$/.test(body.grantRoleId.trim())
+      ? body.grantRoleId.trim()
+      : null;
+
+  const requiredRoleId =
+    typeof body.requiredRoleId === 'string' && /^\d{17,20}$/.test(body.requiredRoleId.trim())
+      ? body.requiredRoleId.trim()
+      : null;
+
+  const rawDeliveryTarget = String(body.deliveryTarget ?? 'auto').trim().toLowerCase();
+  const deliveryTarget = [
+    'auto',
+    'ticket_and_dm',
+    'ticket_only',
+    'dm_only',
+    'ephemeral',
+    'ephemeral_and_dm',
+  ].includes(rawDeliveryTarget)
+    ? rawDeliveryTarget
+    : 'auto';
+
+  const packageUrl =
+    typeof body.packageUrl === 'string' && body.packageUrl.trim() ? body.packageUrl.trim() : null;
+  const packageNotes =
+    typeof body.packageNotes === 'string' && body.packageNotes.trim()
+      ? body.packageNotes.trim()
+      : null;
+
+  const normalizedBtn = normalizeButtonConfigClient(body.buttonConfig);
+  const buttonConfigJson = {
+    showPrimary: normalizedBtn.showPrimary,
+    primaryLabel: normalizedBtn.primaryLabel.trim() || null,
+    primaryEmoji: normalizedBtn.primaryEmoji.trim() || null,
+    primaryStyle: normalizedBtn.primaryStyle,
+    showAsk: normalizedBtn.showAsk,
+    askLabel: normalizedBtn.askLabel.trim() || null,
+    askEmoji: normalizedBtn.askEmoji.trim() || null,
+    askStyle: normalizedBtn.askStyle,
+    linkMode: normalizedBtn.linkMode,
+    linkLabel: normalizedBtn.linkLabel.trim() || null,
+    linkEmoji: normalizedBtn.linkEmoji.trim() || null,
+    linkTarget: normalizedBtn.linkTarget.trim() || null,
+  };
+
   const pool = await ensureDashboardDb();
   await pool.query(
     `INSERT INTO products (
-      guild_id, slug, title, category, license, status, promo_text, plans_json, delivery,
+      guild_id, slug, title, category, license, status, distribution_mode, promo_text, plans_json, delivery,
+      package_url, package_notes, delivery_target, grant_role_id, required_role_id, button_config_json,
       features_json, included, requirements, refund_policy, thumbnail_url, banner_url,
       accent_color, footer_text, channel_id, updated_at
     ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9,
-      $10::jsonb, $11, $12, $13, $14, $15,
-      $16, $17, COALESCE($18, NULL), NOW()
+      $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10,
+      $11, $12, $13, $14, $15, $16::jsonb,
+      $17::jsonb, $18, $19, $20, $21, $22,
+      $23, $24, COALESCE($25, NULL), NOW()
     )
     ON CONFLICT (guild_id, slug) DO UPDATE SET
       title = EXCLUDED.title,
       category = EXCLUDED.category,
       license = EXCLUDED.license,
       status = EXCLUDED.status,
+      distribution_mode = EXCLUDED.distribution_mode,
       promo_text = EXCLUDED.promo_text,
       plans_json = EXCLUDED.plans_json,
       delivery = EXCLUDED.delivery,
+      package_url = EXCLUDED.package_url,
+      package_notes = EXCLUDED.package_notes,
+      delivery_target = EXCLUDED.delivery_target,
+      grant_role_id = EXCLUDED.grant_role_id,
+      required_role_id = EXCLUDED.required_role_id,
+      button_config_json = EXCLUDED.button_config_json,
       features_json = EXCLUDED.features_json,
       included = EXCLUDED.included,
       requirements = EXCLUDED.requirements,
@@ -86,9 +147,17 @@ export async function POST(req: NextRequest) {
       String(body.category ?? 'GENERAL').trim() || 'GENERAL',
       String(body.license ?? 'STANDARD').trim() || 'STANDARD',
       String(body.status ?? 'available').trim() || 'available',
+      distributionMode,
       typeof body.promoText === 'string' && body.promoText.trim() ? body.promoText.trim() : null,
       JSON.stringify(plans),
-      String(body.delivery ?? 'Within 1 hour').trim() || 'Within 1 hour',
+      String(body.delivery ?? (distributionMode === 'free' ? 'Instant Download' : 'Within 1 hour')).trim() ||
+        'Within 1 hour',
+      packageUrl,
+      packageNotes,
+      deliveryTarget,
+      grantRoleId,
+      requiredRoleId,
+      JSON.stringify(buttonConfigJson),
       JSON.stringify(features),
       typeof body.included === 'string' && body.included.trim() ? body.included.trim() : null,
       typeof body.requirements === 'string' && body.requirements.trim()

@@ -8,13 +8,14 @@ import {
   ExternalLink,
   Film,
   Image as ImageIcon,
+  Package,
   Search,
   Sparkles,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
 import type { DashboardState } from '@/lib/dashboardData';
-import { formatBytes } from '@/lib/shared';
+import { formatBytes, isVisualMediaAsset } from '@/lib/shared';
 import DashboardShell from './DashboardShell';
 import type { MediaAssetItem } from './MediaPickerModal';
 import ToastBar, { type ToastNotice } from './ToastBar';
@@ -27,7 +28,7 @@ export default function MediaVaultClient({
   username: string;
 }) {
   const [items, setItems] = useState<MediaAssetItem[]>(initialState.media);
-  const [kindFilter, setKindFilter] = useState<'all' | 'gif' | 'image' | 'video'>('all');
+  const [kindFilter, setKindFilter] = useState<'all' | 'gif' | 'image' | 'video' | 'package'>('all');
   const [tag, setTag] = useState('general');
   const [search, setSearch] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -123,6 +124,7 @@ export default function MediaVaultClient({
       return false;
     }
     if (kindFilter === 'video' && !item.mimeType.startsWith('video/')) return false;
+    if (kindFilter === 'package' && isVisualMediaAsset(item)) return false;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       return item.filename.toLowerCase().includes(q) || item.tag.toLowerCase().includes(q);
@@ -133,7 +135,8 @@ export default function MediaVaultClient({
   const totalBytes = items.reduce((sum, i) => sum + i.byteSize, 0);
   const gifCount = items.filter((i) => i.mimeType === 'image/gif').length;
   const videoCount = items.filter((i) => i.mimeType.startsWith('video/')).length;
-  const imageCount = items.length - gifCount - videoCount;
+  const packageCount = items.filter((i) => !isVisualMediaAsset(i)).length;
+  const imageCount = items.length - gifCount - videoCount - packageCount;
 
   return (
     <DashboardShell
@@ -161,9 +164,9 @@ export default function MediaVaultClient({
           <p className="mt-1 text-xl font-semibold text-zinc-100">{gifCount}</p>
         </div>
         <div className="card-obsidian p-3.5">
-          <p className="text-xs text-zinc-400">Images &amp; Videos</p>
+          <p className="text-xs text-zinc-400">Media &amp; Builds</p>
           <p className="mt-1 text-xl font-semibold text-zinc-100">
-            {imageCount} img • {videoCount} vid
+            {imageCount} img • {videoCount} vid • {packageCount} pkg
           </p>
         </div>
         <div className="card-obsidian p-3.5">
@@ -204,6 +207,7 @@ export default function MediaVaultClient({
             aria-label="Asset tag"
           >
             <option value="general">Tag: General</option>
+            <option value="package">Tag: Product Package (.exe/.zip)</option>
             <option value="music">Tag: Music Card</option>
             <option value="welcome">Tag: Welcome</option>
             <option value="shop">Tag: Shop Product</option>
@@ -216,7 +220,7 @@ export default function MediaVaultClient({
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/gif,image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime"
+            accept="image/gif,image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime,.exe,.zip,.rar,.7z,.msi,.dll,.jar,.apk,.bat,.cmd,.ps1,.sh,.txt,.cfg,.json,.reg"
             onChange={(e) => void handleFiles(e.target.files)}
             className="hidden"
           />
@@ -238,6 +242,7 @@ export default function MediaVaultClient({
           {(
             [
               { key: 'all', label: 'All' },
+              { key: 'package', label: 'Packages (.exe/.zip)' },
               { key: 'gif', label: 'GIFs' },
               { key: 'image', label: 'Images' },
               { key: 'video', label: 'Videos' },
@@ -281,6 +286,7 @@ export default function MediaVaultClient({
           {filtered.map((asset) => {
             const isVideo = asset.mimeType.startsWith('video/');
             const isGif = asset.mimeType === 'image/gif';
+            const isPkg = !isVisualMediaAsset(asset);
             const confirming = confirmDeleteId === asset.id;
 
             return (
@@ -289,7 +295,14 @@ export default function MediaVaultClient({
                 className="card-obsidian flex flex-col overflow-hidden"
               >
                 <div className="relative aspect-video w-full bg-[#090a0d]">
-                  {isVideo ? (
+                  {isPkg ? (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#12151e] p-4 text-center">
+                      <Package className="h-9 w-9 text-emerald-400" />
+                      <span className="truncate max-w-full font-mono text-xs text-zinc-200">
+                        {asset.filename}
+                      </span>
+                    </div>
+                  ) : isVideo ? (
                     <video
                       src={asset.url}
                       controls
@@ -306,14 +319,16 @@ export default function MediaVaultClient({
                     />
                   )}
                   <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-black/75 px-2 py-0.5 font-mono text-[10px] uppercase text-zinc-200">
-                    {isVideo ? (
+                    {isPkg ? (
+                      <Package className="h-3 w-3" />
+                    ) : isVideo ? (
                       <Film className="h-3 w-3" />
                     ) : isGif ? (
                       <Sparkles className="h-3 w-3" />
                     ) : (
                       <ImageIcon className="h-3 w-3" />
                     )}
-                    {isGif ? 'GIF' : isVideo ? 'VIDEO' : 'IMAGE'}
+                    {isPkg ? 'PACKAGE' : isGif ? 'GIF' : isVideo ? 'VIDEO' : 'IMAGE'}
                   </span>
                 </div>
 

@@ -1,6 +1,14 @@
 import { and, asc, eq } from 'drizzle-orm';
 import type { BotDatabase } from '../db/client.js';
-import { products, type ProductPlanItem } from '../db/schema.js';
+import {
+  products,
+  type ProductButtonConfig,
+  type ProductButtonStyle,
+  type ProductDeliveryTarget,
+  type ProductDistributionMode,
+  type ProductLinkMode,
+  type ProductPlanItem,
+} from '../db/schema.js';
 import { TtlCache } from '../utils/cache.js';
 import { INDRA_COLORS } from '../utils/cardBuilder.js';
 import { toSlug, truncateText } from '../utils/validation.js';
@@ -15,6 +23,81 @@ export const PRODUCT_STATUS_CHOICES = [
   { name: '🔴 Out of Stock', value: 'out_of_stock' },
   { name: '⚫ Discontinued', value: 'discontinued' },
 ] as const;
+
+export const PRODUCT_DISTRIBUTION_MODES: readonly ProductDistributionMode[] = ['paid', 'free'];
+
+export const PRODUCT_DELIVERY_TARGETS: readonly ProductDeliveryTarget[] = [
+  'auto',
+  'ticket_and_dm',
+  'ticket_only',
+  'dm_only',
+  'ephemeral',
+  'ephemeral_and_dm',
+];
+
+export function normalizeDistributionMode(raw: unknown): ProductDistributionMode {
+  return String(raw ?? '').trim().toLowerCase() === 'free' ? 'free' : 'paid';
+}
+
+export function normalizeDeliveryTarget(raw: unknown): ProductDeliveryTarget {
+  const val = String(raw ?? '').trim().toLowerCase();
+  if (
+    val === 'ticket_and_dm' ||
+    val === 'ticket_only' ||
+    val === 'dm_only' ||
+    val === 'ephemeral' ||
+    val === 'ephemeral_and_dm'
+  ) {
+    return val;
+  }
+  return 'auto';
+}
+
+function normalizeButtonStyle(
+  raw: unknown,
+  fallback: ProductButtonStyle,
+): ProductButtonStyle {
+  const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'success' || val === 'primary' || val === 'secondary' || val === 'danger') {
+    return val;
+  }
+  return fallback;
+}
+
+function normalizeLinkMode(raw: unknown): ProductLinkMode {
+  const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'channel' || val === 'url' || val === 'hidden') {
+    return val;
+  }
+  return 'auto_requirements';
+}
+
+export function normalizeProductButtonConfig(raw: unknown): ProductButtonConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const cleanStr = (val: unknown, maxLen: number): string | null => {
+    if (typeof val !== 'string') return null;
+    const t = val.trim();
+    return t ? truncateText(t, maxLen) : null;
+  };
+  return {
+    showPrimary: obj.showPrimary !== false,
+    primaryLabel: cleanStr(obj.primaryLabel, 80),
+    primaryEmoji: cleanStr(obj.primaryEmoji, 64),
+    primaryStyle: normalizeButtonStyle(obj.primaryStyle, 'success'),
+    showAsk: obj.showAsk !== false,
+    askLabel: cleanStr(obj.askLabel, 80),
+    askEmoji: cleanStr(obj.askEmoji, 64),
+    askStyle: normalizeButtonStyle(obj.askStyle, 'primary'),
+    linkMode: normalizeLinkMode(obj.linkMode),
+    linkLabel: cleanStr(obj.linkLabel, 80),
+    linkEmoji: cleanStr(obj.linkEmoji, 64),
+    linkTarget: cleanStr(obj.linkTarget, 500),
+  };
+}
+
+export function isFreeDistributionProduct(product: Pick<ProductRow, 'distributionMode'>): boolean {
+  return product.distributionMode === 'free';
+}
 
 export interface DefaultProductTemplate {
   readonly slug: string;
@@ -260,9 +343,16 @@ export class ProductService {
       category?: string;
       license?: string;
       status?: ProductStatus;
+      distributionMode?: ProductDistributionMode;
       promoText?: string | null;
       plans?: ProductPlanItem[];
       delivery?: string;
+      packageUrl?: string | null;
+      packageNotes?: string | null;
+      deliveryTarget?: ProductDeliveryTarget;
+      grantRoleId?: string | null;
+      requiredRoleId?: string | null;
+      buttonConfig?: ProductButtonConfig;
       features?: string[];
       included?: string | null;
       requirements?: string | null;
@@ -283,6 +373,19 @@ export class ProductService {
     const existing = await this.getProduct(guildId, slug);
     const now = new Date();
 
+    const resolvedMode =
+      input.distributionMode !== undefined
+        ? normalizeDistributionMode(input.distributionMode)
+        : normalizeDistributionMode(existing?.distributionMode);
+    const resolvedTarget =
+      input.deliveryTarget !== undefined
+        ? normalizeDeliveryTarget(input.deliveryTarget)
+        : normalizeDeliveryTarget(existing?.deliveryTarget);
+    const resolvedButtonConfig =
+      input.buttonConfig !== undefined
+        ? normalizeProductButtonConfig(input.buttonConfig)
+        : normalizeProductButtonConfig(existing?.buttonConfigJson);
+
     const [row] = await this.db
       .insert(products)
       .values({
@@ -292,9 +395,21 @@ export class ProductService {
         category: input.category ?? existing?.category ?? 'GENERAL',
         license: input.license ?? existing?.license ?? 'STANDARD',
         status: input.status ?? existing?.status ?? 'available',
+        distributionMode: resolvedMode,
         promoText: input.promoText !== undefined ? input.promoText : (existing?.promoText ?? null),
         plansJson: input.plans ?? existing?.plansJson ?? [],
         delivery: input.delivery ?? existing?.delivery ?? 'Within 1 hour',
+        packageUrl: input.packageUrl !== undefined ? input.packageUrl : (existing?.packageUrl ?? null),
+        packageNotes:
+          input.packageNotes !== undefined ? input.packageNotes : (existing?.packageNotes ?? null),
+        deliveryTarget: resolvedTarget,
+        grantRoleId:
+          input.grantRoleId !== undefined ? input.grantRoleId : (existing?.grantRoleId ?? null),
+        requiredRoleId:
+          input.requiredRoleId !== undefined
+            ? input.requiredRoleId
+            : (existing?.requiredRoleId ?? null),
+        buttonConfigJson: resolvedButtonConfig,
         featuresJson: input.features ?? existing?.featuresJson ?? [],
         included: input.included !== undefined ? input.included : (existing?.included ?? null),
         requirements:
@@ -317,9 +432,22 @@ export class ProductService {
           category: input.category ?? existing?.category ?? 'GENERAL',
           license: input.license ?? existing?.license ?? 'STANDARD',
           status: input.status ?? existing?.status ?? 'available',
+          distributionMode: resolvedMode,
           promoText: input.promoText !== undefined ? input.promoText : (existing?.promoText ?? null),
           plansJson: input.plans ?? existing?.plansJson ?? [],
           delivery: input.delivery ?? existing?.delivery ?? 'Within 1 hour',
+          packageUrl:
+            input.packageUrl !== undefined ? input.packageUrl : (existing?.packageUrl ?? null),
+          packageNotes:
+            input.packageNotes !== undefined ? input.packageNotes : (existing?.packageNotes ?? null),
+          deliveryTarget: resolvedTarget,
+          grantRoleId:
+            input.grantRoleId !== undefined ? input.grantRoleId : (existing?.grantRoleId ?? null),
+          requiredRoleId:
+            input.requiredRoleId !== undefined
+              ? input.requiredRoleId
+              : (existing?.requiredRoleId ?? null),
+          buttonConfigJson: resolvedButtonConfig,
           featuresJson: input.features ?? existing?.featuresJson ?? [],
           included: input.included !== undefined ? input.included : (existing?.included ?? null),
           requirements:
