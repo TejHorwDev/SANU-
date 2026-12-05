@@ -31,7 +31,7 @@ interface PreviewScanItem {
 }
 
 interface PreviewScanResponse {
-  mode: 'proofs' | 'reviews' | 'general';
+  mode: 'proofs' | 'reviews' | 'general' | 'welcome';
   channelId: string;
   channelName: string;
   totalScanned: number;
@@ -54,7 +54,7 @@ export default function MigrationClient({
   const [notice, setNotice] = useState<ToastNotice | null>(null);
 
   // Legacy Channel Migration state
-  const [mode, setMode] = useState<'proofs' | 'reviews' | 'general'>('proofs');
+  const [mode, setMode] = useState<'proofs' | 'reviews' | 'general' | 'welcome'>('proofs');
   const [sourceChannelId, setSourceChannelId] = useState(
     initialState.config.paymentProofChannelId ?? '',
   );
@@ -100,7 +100,7 @@ export default function MigrationClient({
     }
   }
 
-  function switchMode(next: 'proofs' | 'reviews' | 'general') {
+  function switchMode(next: 'proofs' | 'reviews' | 'general' | 'welcome') {
     setMode(next);
     setPreviewResult(null);
     if (next === 'proofs') {
@@ -109,6 +109,8 @@ export default function MigrationClient({
     } else if (next === 'reviews') {
       setSourceChannelId(state.config.reviewChannelId ?? '');
       setDefaultProductSlug('general');
+    } else if (next === 'welcome') {
+      setSourceChannelId(state.config.welcomeChannelId ?? '');
     } else {
       setSourceChannelId('');
     }
@@ -346,6 +348,11 @@ export default function MigrationClient({
                 desc: 'Imports stars, comments, reviewers & dates into Neon stats and updates #leave-a-review',
               },
               {
+                key: 'welcome',
+                label: 'Old Welcome Messages',
+                desc: 'Converts past bot/join welcomes in #WELCOME into your active SANU Welcome Card design & removes old posts',
+              },
+              {
                 key: 'general',
                 label: 'Old Previews / Showcase / Posts',
                 desc: 'Converts any old text/embed/media posts into uniform SANU cards + archives media permanently',
@@ -422,15 +429,17 @@ export default function MigrationClient({
             </select>
           </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-300">Fallback Product Slug</label>
-            <input
-              type="text"
-              value={defaultProductSlug}
-              onChange={(e) => setDefaultProductSlug(e.target.value)}
-              className="input-obsidian font-mono text-xs"
-            />
-          </div>
+          {(mode === 'proofs' || mode === 'reviews') && (
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-zinc-300">Fallback Product Slug</label>
+              <input
+                type="text"
+                value={defaultProductSlug}
+                onChange={(e) => setDefaultProductSlug(e.target.value)}
+                className="input-obsidian font-mono text-xs"
+              />
+            </div>
+          )}
         </div>
 
         {/* Options */}

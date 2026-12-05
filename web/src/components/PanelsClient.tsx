@@ -439,7 +439,12 @@ export default function PanelsClient({
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-zinc-300">Welcome Message</label>
+                <label className="text-xs font-medium text-zinc-300">
+                  Welcome Message{' '}
+                  <span className="font-normal text-zinc-500">
+                    (Variables: {'{user}'}, {'{username}'}, {'{server}'}, {'{memberCount}'})
+                  </span>
+                </label>
                 <textarea
                   rows={4}
                   value={welcome.subtitle}

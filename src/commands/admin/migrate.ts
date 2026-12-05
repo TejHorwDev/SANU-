@@ -27,6 +27,7 @@ export const migrateCommand: BotCommand = {
             .addChoices(
               { name: 'Payment Proofs', value: 'proofs' },
               { name: 'Client Reviews', value: 'reviews' },
+              { name: 'Welcome Messages', value: 'welcome' },
               { name: 'General / Previews / Announcements', value: 'general' },
             ),
         )
@@ -93,6 +94,29 @@ export const migrateCommand: BotCommand = {
         )
         .addBooleanOption((opt) =>
           opt.setName('delete_old').setDescription('Delete old review messages after import (default: true)'),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('welcome')
+        .setDescription('Convert old bot/join welcome messages in #WELCOME into matching SANU welcome cards.')
+        .addChannelOption((opt) =>
+          opt
+            .setName('source_channel')
+            .setDescription('Old welcome channel (defaults to mapped Welcome channel)')
+            .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement),
+        )
+        .addChannelOption((opt) =>
+          opt
+            .setName('target_channel')
+            .setDescription('Destination channel (defaults to same channel)')
+            .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement),
+        )
+        .addIntegerOption((opt) =>
+          opt.setName('limit').setDescription('Max messages (1-200)').setMinValue(1).setMaxValue(200),
+        )
+        .addBooleanOption((opt) =>
+          opt.setName('delete_old').setDescription('Delete old welcome messages after new cards post (default: true)'),
         ),
     )
     .addSubcommand((sub) =>
@@ -207,7 +231,7 @@ export const migrateCommand: BotCommand = {
       return;
     }
 
-    if (sub === 'proofs' || sub === 'reviews' || sub === 'restyle') {
+    if (sub === 'proofs' || sub === 'reviews' || sub === 'welcome' || sub === 'restyle') {
       const mode: LegacyMigrationMode = sub === 'restyle' ? 'general' : sub;
       const source = interaction.options.getChannel('source_channel');
       const target = interaction.options.getChannel('target_channel');

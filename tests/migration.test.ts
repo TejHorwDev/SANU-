@@ -11,9 +11,11 @@ import {
   parseLegacyGeneralMessage,
   parseLegacyProofMessage,
   parseLegacyReviewMessage,
+  parseLegacyWelcomeMessage,
   syncLegacyRoleMembers,
   type LegacyMessageSnapshot,
 } from '../src/services/legacyMigrationService.js';
+import { WELCOME_PANEL_KEY } from '../src/events/guildMemberAdd.js';
 import { MediaService } from '../src/services/mediaService.js';
 import { OrderService } from '../src/services/orderService.js';
 import { PanelService } from '../src/services/panelService.js';
@@ -281,5 +283,153 @@ describe('Legacy Server Migration, Parsers, Role Sync & Neon Backup', () => {
     });
     expect(roleSync2.createdOrders).toBe(0);
     expect(roleSync2.alreadyHadOrder).toBe(1);
+  });
+
+  it('parses old bot welcomes and UserJoin messages and migrates them into uniform SANU Welcome cards', async () => {
+    const guildId = '444555666777888999';
+    await client.guildConfigService!.setChannelSlot(guildId, 'welcome', 'ch-welcome');
+    await client.guildConfigService!.setChannelSlot(guildId, 'rules', 'ch-rules');
+
+    const banner = await client.mediaService!.saveMedia({
+      guildId,
+      filename: 'welcome.gif',
+      mimeType: 'image/gif',
+      buffer: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'),
+      tag: 'welcome',
+    });
+
+    await client.panelService!.upsertPanel(guildId, WELCOME_PANEL_KEY, 'ch-welcome', 'config-only', {
+      title: 'WELCOME TO {server}',
+      subtitle: 'Glad you joined {user}! You are member #{memberCount}.',
+      bannerUrl: banner.uri,
+      accentColor: 0x38bdf8,
+      pingUser: true,
+    });
+
+    // Parser checks: old bot embed + UserJoin
+    const parsedBot = parseLegacyWelcomeMessage(
+      {
+        id: 'w-1',
+        authorId: 'old-bot-id',
+        authorTag: 'Mee6',
+        authorAvatarUrl: null,
+        authorBot: true,
+        createdAt: new Date('2025-10-10T12:00:00Z'),
+        content: 'Hey <@777888999000111222>, welcome to DEV INDRA!',
+        embeds: [{ thumbnailUrl: 'https://cdn.example.com/u1.png', fields: [] }],
+        attachments: [],
+        isAlreadySanuCard: false,
+        messageType: MessageType.Default,
+      },
+      'sanu-id',
+    );
+    expect(parsedBot?.userId).toBe('777888999000111222');
+
+    const parsedJoin = parseLegacyWelcomeMessage(
+      {
+        id: 'w-2',
+        authorId: '888999000111222333',
+        authorTag: 'new_member',
+        authorAvatarUrl: 'https://cdn.example.com/u2.png',
+        authorBot: false,
+        createdAt: new Date('2025-10-11T15:30:00Z'),
+        content: '',
+        embeds: [],
+        attachments: [],
+        isAlreadySanuCard: false,
+        messageType: MessageType.UserJoin,
+      },
+      'sanu-id',
+    );
+    expect(parsedJoin?.userId).toBe('888999000111222333');
+
+    const oldDateMs = new Date('2025-10-10T12:00:00Z').getTime();
+    const msgDel = vi.fn().mockResolvedValue(undefined);
+    const oldWelcomeMsg = {
+      id: 'w-old-1',
+      type: MessageType.Default,
+      createdTimestamp: oldDateMs,
+      createdAt: new Date(oldDateMs),
+      content: 'Welcome <@777888999000111222> to our server!',
+      author: {
+        id: 'old-bot-id',
+        tag: 'OldBot',
+        username: 'OldBot',
+        bot: true,
+        displayAvatarURL: () => 'https://cdn.example.com/bot.png',
+      },
+      embeds: [],
+      attachments: new Collection(),
+      components: [],
+      flags: { has: () => false },
+      delete: msgDel,
+    };
+
+    const sendMock = vi.fn().mockResolvedValue({ id: 'sanu-welcome-1' });
+    const welcomeChannel = {
+      id: 'ch-welcome',
+      name: 'welcome',
+      isTextBased: () => true,
+      send: sendMock,
+      messages: {
+        fetch: vi.fn().mockResolvedValue(new Collection([[oldWelcomeMsg.id, oldWelcomeMsg]])),
+      },
+    };
+
+    const memberCache = new Collection([
+      [
+        '777888999000111222',
+        {
+          id: '777888999000111222',
+          displayName: 'r00t',
+          user: {
+            username: 'r00t',
+            createdTimestamp: new Date('2022-01-01T00:00:00Z').getTime(),
+            displayAvatarURL: () => 'https://cdn.example.com/r00t.png',
+          },
+        },
+      ],
+    ]);
+
+    const mockGuild = {
+      id: guildId,
+      name: 'DEV INDRA',
+      memberCount: 42,
+      channels: { fetch: vi.fn().mockResolvedValue(welcomeChannel) },
+      members: {
+        cache: memberCache,
+        fetch: vi.fn().mockImplementation(async (id?: string) =>
+          id ? memberCache.get(id) ?? null : memberCache,
+        ),
+      },
+    };
+
+    Object.defineProperty(client.guilds, 'cache', {
+      value: new Collection([[guildId, mockGuild]]),
+      configurable: true,
+    });
+    vi.spyOn(client.guilds, 'fetch').mockResolvedValue(
+      mockGuild as unknown as import('discord.js').Guild,
+    );
+
+    const migRes = await executeLegacyChannelMigration(client, {
+      guildId,
+      mode: 'welcome',
+      deleteOriginals: true,
+    });
+
+    expect(migRes.migratedCount).toBe(1);
+    expect(migRes.deletedCount).toBe(1);
+    expect(msgDel).toHaveBeenCalledTimes(1);
+    expect(sendMock).toHaveBeenCalledTimes(1);
+
+    const posted = sendMock.mock.calls[0]?.[0];
+    expect(posted?.files).toHaveLength(1);
+    expect(posted?.allowedMentions).toEqual({ parse: [] });
+    const json = JSON.stringify(posted);
+    expect(json).toContain('WELCOME TO DEV INDRA');
+    expect(json).toContain('Glad you joined <@777888999000111222>! You are member #42.');
+    expect(json).toContain(`Joined <t:${Math.floor(oldDateMs / 1000)}:R>`);
+    expect(json).toContain(`"accent_color":${0x38bdf8}`);
   });
 });

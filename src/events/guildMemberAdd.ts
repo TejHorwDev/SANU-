@@ -48,6 +48,46 @@ export async function loadWelcomeConfig(
   };
 }
 
+export async function resolveWelcomeMediaForDispatch(
+  guildId: string,
+  welcomeConfig: StoredWelcomePanelConfig,
+  client: BotClient,
+): Promise<{
+  files: Array<{ attachment: string | Buffer; name: string }>;
+  bannerUrl: string | null | undefined;
+}> {
+  const files: Array<{ attachment: string | Buffer; name: string }> = [];
+  let resolvedBannerUrl = welcomeConfig.bannerUrl;
+
+  if (welcomeConfig.bannerUrl?.startsWith('dbmedia://') && client.mediaService) {
+    const dbFiles = await client.mediaService.resolveDiscordAttachments([welcomeConfig.bannerUrl]);
+    if (dbFiles.length > 0) {
+      files.push(...dbFiles);
+    } else {
+      resolvedBannerUrl = null;
+    }
+  } else if (welcomeConfig.bannerUrl?.startsWith('attachment://')) {
+    if (
+      welcomeConfig.bannerLocalPath &&
+      welcomeConfig.bannerFileName &&
+      existsSync(welcomeConfig.bannerLocalPath)
+    ) {
+      files.push({
+        attachment: welcomeConfig.bannerLocalPath,
+        name: welcomeConfig.bannerFileName,
+      });
+    } else {
+      logger.warn(
+        'Welcome',
+        `Saved local welcome media missing for guild ${guildId}; omitting banner attachment.`,
+      );
+      resolvedBannerUrl = null;
+    }
+  }
+
+  return { files, bannerUrl: resolvedBannerUrl };
+}
+
 /**
  * Send the #WELCOME card for a guild member (used by GuildMemberAdd and /welcome test).
  */
@@ -72,37 +112,12 @@ export async function dispatchWelcomeMessage(
   }
 
   const welcomeConfig = await loadWelcomeConfig(client, member.guild.id);
-  const files: Array<{ attachment: string | Buffer; name: string }> = [];
-  let effectiveConfig: WelcomePanelConfig = {
+  const media = await resolveWelcomeMediaForDispatch(member.guild.id, welcomeConfig, client);
+  const effectiveConfig: WelcomePanelConfig = {
     ...welcomeConfig,
+    bannerUrl: media.bannerUrl,
     accentColor: welcomeConfig.accentColor ?? guildConfig?.globalAccentColor,
   };
-
-  if (welcomeConfig.bannerUrl?.startsWith('dbmedia://') && client.mediaService) {
-    const dbFiles = await client.mediaService.resolveDiscordAttachments([welcomeConfig.bannerUrl]);
-    if (dbFiles.length > 0) {
-      files.push(...dbFiles);
-    } else {
-      effectiveConfig = { ...effectiveConfig, bannerUrl: null };
-    }
-  } else if (welcomeConfig.bannerUrl?.startsWith('attachment://')) {
-    if (
-      welcomeConfig.bannerLocalPath &&
-      welcomeConfig.bannerFileName &&
-      existsSync(welcomeConfig.bannerLocalPath)
-    ) {
-      files.push({
-        attachment: welcomeConfig.bannerLocalPath,
-        name: welcomeConfig.bannerFileName,
-      });
-    } else {
-      logger.warn(
-        'Welcome',
-        `Saved local welcome media missing for guild ${member.guild.id}; omitting banner attachment.`,
-      );
-      effectiveConfig = { ...effectiveConfig, bannerUrl: null };
-    }
-  }
 
   const payload = buildWelcomeCard({
     guildId: member.guild.id,
@@ -111,12 +126,13 @@ export async function dispatchWelcomeMessage(
     username: member.user.username,
     avatarUrl: member.user.displayAvatarURL({ extension: 'png', size: 256 }),
     accountCreatedAtMs: member.user.createdTimestamp,
+    joinedAtMs: member.joinedTimestamp ?? Date.now(),
     memberCount: member.guild.memberCount,
     welcomeConfig: effectiveConfig,
     guildConfig,
   });
 
-  await channel.send(files.length > 0 ? { ...payload, files } : payload);
+  await channel.send(media.files.length > 0 ? { ...payload, files: media.files } : payload);
   return true;
 }
 

@@ -5,9 +5,10 @@ import {
   type GuildTextBasedChannel,
   type Message,
 } from 'discord.js';
+import { loadWelcomeConfig, resolveWelcomeMediaForDispatch } from '../events/guildMemberAdd.js';
 import type { BotClient } from '../types/bot.js';
 import { buildComponentsV2Message, INDRA_COLORS, type CardBlock } from '../utils/cardBuilder.js';
-import { isMediaUrlAllowed } from '../utils/landingCards.js';
+import { buildWelcomeCard, isMediaUrlAllowed, type WelcomePanelConfig } from '../utils/landingCards.js';
 import { logger } from '../utils/logger.js';
 import { buildClientReviewCard } from '../utils/phase4Cards.js';
 import { toSlug, truncateText } from '../utils/validation.js';
@@ -24,7 +25,7 @@ import {
   syncReviewPanelInPlace,
 } from './orderWorkflow.js';
 
-export type LegacyMigrationMode = 'proofs' | 'reviews' | 'general';
+export type LegacyMigrationMode = 'proofs' | 'reviews' | 'general' | 'welcome';
 
 export interface LegacyMediaCandidate {
   readonly url: string;
@@ -51,6 +52,7 @@ export interface LegacyMessageSnapshot {
   }[];
   readonly attachments: readonly LegacyMediaCandidate[];
   readonly isAlreadySanuCard: boolean;
+  readonly messageType?: number;
 }
 
 export interface ParsedLegacyProof {
@@ -88,6 +90,14 @@ export interface ParsedLegacyGeneral {
   readonly title: string;
   readonly body: string;
   readonly media: readonly LegacyMediaCandidate[];
+}
+
+export interface ParsedLegacyWelcome {
+  readonly sourceMessageId: string;
+  readonly joinedAt: Date;
+  readonly userId: string | null;
+  readonly usernameHint: string;
+  readonly avatarUrl: string | null;
 }
 
 const IMAGE_VIDEO_URL_RE = /https?:\/\/[^\s<>()]+?\.(?:gif|png|jpg|jpeg|webp|mp4|mov|webm)(?:\?[^\s<>()]*)?/gi;
@@ -161,6 +171,7 @@ export function messageToLegacySnapshot(msg: Message, botUserId?: string): Legac
     embeds,
     attachments,
     isAlreadySanuCard: isOwnSanuV2,
+    messageType: msg.type,
   };
 }
 
@@ -428,9 +439,77 @@ export function parseLegacyGeneralMessage(snapshot: LegacyMessageSnapshot): Pars
   };
 }
 
+export function parseLegacyWelcomeMessage(
+  snapshot: LegacyMessageSnapshot,
+  botUserId?: string,
+): ParsedLegacyWelcome | null {
+  if (snapshot.messageType === MessageType.UserJoin) {
+    return {
+      sourceMessageId: snapshot.id,
+      joinedAt: snapshot.createdAt,
+      userId: snapshot.authorId,
+      usernameHint: snapshot.authorTag,
+      avatarUrl: snapshot.authorAvatarUrl,
+    };
+  }
+
+  const fullText = flattenSnapshotText(snapshot);
+  if (!fullText && !snapshot.authorTag) {
+    return null;
+  }
+
+  const mentionedId = extractFirstMemberId(fullText, botUserId);
+  const avatarFromEmbed =
+    snapshot.embeds.map((e) => e.thumbnailUrl).find((u) => Boolean(u && isMediaUrlAllowed(u))) ??
+    snapshot.embeds
+      .map((e) => e.imageUrl)
+      .find((u) => Boolean(u && u.includes('/avatars/'))) ??
+    null;
+
+  if (mentionedId) {
+    const cleanNameMatch = fullText.match(/welcome(?:\s+to\s+[^,!\n]+)?[,\s!]+@?([a-zA-Z0-9_.-]{2,32})/i);
+    const authorNameHint = snapshot.embeds.map((e) => e.authorName).find(Boolean)?.trim();
+    return {
+      sourceMessageId: snapshot.id,
+      joinedAt: snapshot.createdAt,
+      userId: mentionedId,
+      usernameHint: authorNameHint || cleanNameMatch?.[1] || `Member ${mentionedId}`,
+      avatarUrl: avatarFromEmbed,
+    };
+  }
+
+  if (!snapshot.authorBot && snapshot.authorId !== botUserId && /\b(welcome|joined|hello|hey|hi)\b/i.test(fullText)) {
+    return {
+      sourceMessageId: snapshot.id,
+      joinedAt: snapshot.createdAt,
+      userId: snapshot.authorId,
+      usernameHint: snapshot.authorTag,
+      avatarUrl: snapshot.authorAvatarUrl ?? avatarFromEmbed,
+    };
+  }
+
+  const embedAuthorHint = snapshot.embeds.map((e) => e.authorName).find(Boolean)?.trim();
+  const textNameMatch = fullText.match(
+    /(?:welcome(?:\s+to\s+[^,!\n]+)?[,\s!]+|joined\s+(?:the\s+server)?[,:\s]+)@?([a-zA-Z0-9_.-]{2,32})/i,
+  );
+  const usernameHint = embedAuthorHint || textNameMatch?.[1]?.trim() || '';
+  if (!usernameHint) {
+    return null;
+  }
+
+  return {
+    sourceMessageId: snapshot.id,
+    joinedAt: snapshot.createdAt,
+    userId: null,
+    usernameHint,
+    avatarUrl: avatarFromEmbed,
+  };
+}
+
 async function fetchMessagesChronological(
   channel: GuildTextBasedChannel,
   limit: number,
+  includeJoinMessages = false,
 ): Promise<Message[]> {
   const safeLimit = Math.max(1, Math.min(250, limit));
   const collected: Message[] = [];
@@ -451,7 +530,12 @@ async function fetchMessagesChronological(
   }
 
   return collected
-    .filter((m) => m.type === MessageType.Default || m.type === MessageType.Reply)
+    .filter(
+      (m) =>
+        m.type === MessageType.Default ||
+        m.type === MessageType.Reply ||
+        (includeJoinMessages && m.type === MessageType.UserJoin),
+    )
     .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
 }
 
@@ -565,7 +649,9 @@ export async function previewLegacyChannelMigration(
       ? guildConfig?.paymentProofChannelId
       : input.mode === 'reviews'
         ? guildConfig?.reviewChannelId
-        : null);
+        : input.mode === 'welcome'
+          ? guildConfig?.welcomeChannelId
+          : null);
 
   if (!channelId) {
     throw new Error(`No source channel selected or mapped for "${input.mode}".`);
@@ -577,8 +663,8 @@ export async function previewLegacyChannelMigration(
     throw new Error(`Channel <#${channelId}> is not readable.`);
   }
 
-  const catalog = (await client.productService?.listProducts(input.guildId)) ?? [];
-  const rawMessages = await fetchMessagesChronological(channel, input.limit ?? 100);
+  const catalog = input.mode === 'welcome' ? [] : (await client.productService?.listProducts(input.guildId)) ?? [];
+  const rawMessages = await fetchMessagesChronological(channel, input.limit ?? 100, input.mode === 'welcome');
   const botId = client.user?.id;
   const fallbackSlug = toSlug(input.defaultProductSlug ?? '') || catalog[0]?.slug || (input.mode === 'reviews' ? 'general' : 'legacy-order');
 
@@ -626,6 +712,22 @@ export async function previewLegacyChannelMigration(
         productSlug: parsed.productSlug,
         userId: parsed.userId,
         rating: parsed.rating,
+        mediaCount: 0,
+      });
+    } else if (input.mode === 'welcome') {
+      const parsed = parseLegacyWelcomeMessage(snap, botId);
+      if (!parsed) {
+        skippedUnparseable++;
+        continue;
+      }
+      items.push({
+        sourceMessageId: parsed.sourceMessageId,
+        authorTag: parsed.usernameHint,
+        createdAt: parsed.joinedAt.toISOString(),
+        alreadySanuCard: snap.isAlreadySanuCard,
+        summary: parsed.userId ? `Welcome member (${parsed.usernameHint})` : `Welcome @${parsed.usernameHint}`,
+        productSlug: 'welcome',
+        userId: parsed.userId,
         mediaCount: 0,
       });
     } else {
@@ -682,7 +784,9 @@ export async function executeLegacyChannelMigration(
       ? guildConfig?.paymentProofChannelId
       : input.mode === 'reviews'
         ? guildConfig?.reviewChannelId
-        : null);
+        : input.mode === 'welcome'
+          ? guildConfig?.welcomeChannelId
+          : null);
 
   if (!sourceChannelId) {
     throw new Error(`No source channel configured for "${input.mode}".`);
@@ -703,8 +807,8 @@ export async function executeLegacyChannelMigration(
     throw new Error(`Target channel <#${targetChannelId}> is not writable.`);
   }
 
-  const catalog = (await client.productService?.listProducts(input.guildId)) ?? [];
-  const rawMessages = await fetchMessagesChronological(sourceChannel, input.limit ?? 100);
+  const catalog = input.mode === 'welcome' ? [] : (await client.productService?.listProducts(input.guildId)) ?? [];
+  const rawMessages = await fetchMessagesChronological(sourceChannel, input.limit ?? 100, input.mode === 'welcome');
   const botId = client.user?.id;
   const fallbackSlug =
     toSlug(input.defaultProductSlug ?? '') ||
@@ -718,6 +822,21 @@ export async function executeLegacyChannelMigration(
     input.mode === 'reviews' && client.reviewService
       ? await client.reviewService.listReviews(input.guildId, undefined, 500)
       : [];
+
+  let welcomeConfigPrepared: WelcomePanelConfig | null = null;
+  let welcomeMediaFiles: Array<{ attachment: string | Buffer; name: string }> = [];
+  let membersFetchedForWelcome = false;
+  if (input.mode === 'welcome') {
+    const rawWelcome = await loadWelcomeConfig(client, input.guildId);
+    const media = await resolveWelcomeMediaForDispatch(input.guildId, rawWelcome, client);
+    welcomeMediaFiles = media.files;
+    welcomeConfigPrepared = {
+      ...rawWelcome,
+      bannerUrl: media.bannerUrl,
+      accentColor: rawWelcome.accentColor ?? accentColor,
+      pingUser: false,
+    };
+  }
 
   let migratedCount = 0;
   let savedMediaCount = 0;
@@ -850,6 +969,82 @@ export async function executeLegacyChannelMigration(
         allowedMentions: { parse: [] },
       });
       await client.reviewService.updateMessageId(input.guildId, created.id, sent.id);
+      migratedCount++;
+      successfullyMigratedMessages.push(msg);
+      await new Promise((resolve) => setTimeout(resolve, 450));
+    } else if (input.mode === 'welcome') {
+      const parsed = parseLegacyWelcomeMessage(snap, botId);
+      if (!parsed || !welcomeConfigPrepared) {
+        skippedCount++;
+        continue;
+      }
+
+      let resolvedUserId = parsed.userId;
+      let resolvedUsername = parsed.usernameHint || 'Member';
+      let resolvedAvatarUrl = parsed.avatarUrl ?? '';
+      let accountCreatedAtMs: number | undefined;
+
+      if (!resolvedUserId && parsed.usernameHint && !membersFetchedForWelcome) {
+        membersFetchedForWelcome = true;
+        await guild.members?.fetch?.().catch(() => null);
+      }
+
+      let matchedMember = resolvedUserId ? guild.members?.cache?.get?.(resolvedUserId) ?? null : null;
+      if (!matchedMember && resolvedUserId && typeof guild.members?.fetch === 'function') {
+        matchedMember = await guild.members.fetch(resolvedUserId).catch(() => null);
+      }
+      if (!matchedMember && !resolvedUserId && parsed.usernameHint && guild.members?.cache) {
+        const cleanHint = parsed.usernameHint.toLowerCase();
+        matchedMember =
+          [...guild.members.cache.values()].find(
+            (m) =>
+              m.user.username.toLowerCase() === cleanHint ||
+              m.displayName.toLowerCase() === cleanHint,
+          ) ?? null;
+      }
+
+      if (matchedMember) {
+        resolvedUserId = matchedMember.id;
+        resolvedUsername = matchedMember.user.username;
+        resolvedAvatarUrl = matchedMember.user.displayAvatarURL({ extension: 'png', size: 256 });
+        accountCreatedAtMs = matchedMember.user.createdTimestamp;
+      } else if (resolvedUserId && typeof client.users?.fetch === 'function') {
+        const fetchedUser = await client.users.fetch(resolvedUserId).catch(() => null);
+        if (fetchedUser) {
+          resolvedUsername = fetchedUser.username;
+          resolvedAvatarUrl = fetchedUser.displayAvatarURL({ extension: 'png', size: 256 });
+          accountCreatedAtMs = fetchedUser.createdTimestamp;
+        }
+      }
+
+      if (!resolvedUserId) {
+        skippedCount++;
+        continue;
+      }
+
+      const payload = buildWelcomeCard({
+        guildId: guild.id,
+        guildName: guild.name,
+        userId: resolvedUserId,
+        username: resolvedUsername,
+        avatarUrl: resolvedAvatarUrl,
+        accountCreatedAtMs,
+        joinedAtMs: parsed.joinedAt.getTime(),
+        memberCount: guild.memberCount,
+        welcomeConfig: welcomeConfigPrepared,
+        guildConfig: guildConfig ?? null,
+      });
+
+      const sendFiles = welcomeMediaFiles.map((f) => ({
+        attachment: Buffer.isBuffer(f.attachment) ? Buffer.from(f.attachment) : f.attachment,
+        name: f.name,
+      }));
+
+      await targetChannel.send({
+        ...payload,
+        allowedMentions: { parse: [] },
+        ...(sendFiles.length > 0 ? { files: sendFiles } : {}),
+      });
       migratedCount++;
       successfullyMigratedMessages.push(msg);
       await new Promise((resolve) => setTimeout(resolve, 450));

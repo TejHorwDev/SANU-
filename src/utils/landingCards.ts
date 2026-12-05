@@ -148,6 +148,17 @@ export function isMediaUrlAllowed(url: string | null | undefined): url is string
   );
 }
 
+function applyWelcomePlaceholders(
+  raw: string,
+  vars: { userId: string; username: string; guildName: string; memberCount: number },
+): string {
+  return raw
+    .replace(/\{user\}/gi, `<@${vars.userId}>`)
+    .replace(/\{username\}/gi, vars.username)
+    .replace(/\{server\}/gi, vars.guildName)
+    .replace(/\{memberCount\}/gi, String(vars.memberCount));
+}
+
 /**
  * Build the upgraded stacked Components V2 #WELCOME card (supports GIFs, videos, and images).
  */
@@ -158,6 +169,7 @@ export function buildWelcomeCard(input: {
   username: string;
   avatarUrl: string;
   accountCreatedAtMs?: number;
+  joinedAtMs?: number;
   memberCount: number;
   welcomeConfig: WelcomePanelConfig;
   guildConfig: GuildConfigRow | null;
@@ -166,12 +178,18 @@ export function buildWelcomeCard(input: {
     guildId,
     guildName,
     userId,
+    username,
     avatarUrl,
     accountCreatedAtMs,
+    joinedAtMs,
     memberCount,
     welcomeConfig,
     guildConfig,
   } = input;
+
+  const templateVars = { userId, username, guildName, memberCount };
+  const resolvedTitle = applyWelcomePlaceholders(welcomeConfig.title, templateVars);
+  const resolvedSubtitle = applyWelcomePlaceholders(welcomeConfig.subtitle, templateVars);
 
   const accent = welcomeConfig.accentColor ?? INDRA_COLORS.RED;
   const containers: Array<{ accentColor?: number; blocks: CardBlock[] }> = [];
@@ -188,13 +206,13 @@ export function buildWelcomeCard(input: {
     });
   }
 
-  const joinedUnix = Math.floor(Date.now() / 1000);
+  const joinedUnix = Math.floor((joinedAtMs ?? Date.now()) / 1000);
   containers.push({
     blocks: [
       {
         type: 'text',
         content: [
-          `✦ **${truncateText(welcomeConfig.title, 120)}** ✦`,
+          `✦ **${truncateText(resolvedTitle, 120)}** ✦`,
           `-# ${guildName} • Member #${memberCount} • Joined <t:${joinedUnix}:R>`,
         ].join('\n'),
       },
@@ -207,7 +225,7 @@ export function buildWelcomeCard(input: {
     : '';
   const greetingText = [
     `### 👋 Welcome, <@${userId}>!`,
-    `> ${truncateText(welcomeConfig.subtitle, 1000).replace(/\n/g, '\n> ')}${accountLine}`,
+    `> ${truncateText(resolvedSubtitle, 1000).replace(/\n/g, '\n> ')}${accountLine}`,
   ].join('\n');
 
   if (isValidHttpUrl(avatarUrl)) {
