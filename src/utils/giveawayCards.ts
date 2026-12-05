@@ -93,7 +93,7 @@ export function buildPublicGiveawayCard(input: {
   const yt = resolveYouTubeTarget(giveaway, guildConfig);
   const desc = giveaway.description?.trim()
     ? truncateText(giveaway.description.trim(), 900)
-    : 'Click **Claim Giveaway** below to open your private verification ticket and unlock your instant drop!';
+    : 'Click **Claim Giveaway** below to open a private claim ticket and unlock your drop!';
 
   const headerContainer = {
     blocks: [
@@ -117,8 +117,8 @@ export function buildPublicGiveawayCard(input: {
     giveaway.requiredRoleId ? `• **Required Role:** <@&${giveaway.requiredRoleId}>` : null,
     giveaway.grantRoleId ? `• **Reward Role:** <@&${giveaway.grantRoleId}>` : null,
     giveaway.requireYoutubeVerify
-      ? `• **Verification:** Subscribe to **${truncateText(yt.channelName, 60)}** (\`${yt.channelHandle}\`) & send screenshot in ticket`
-      : '• **Verification:** Instant ticket claim (No YouTube screenshot required)',
+      ? `• **Verification:** Subscribe to **${truncateText(yt.channelName, 60)}** (\`${yt.channelHandle}\`) & upload screenshot in ticket`
+      : '• **Verification:** Instant ticket claim (No screenshot required)',
     giveaway.requirementsText?.trim()
       ? `• **Requirements:** ${truncateText(giveaway.requirementsText.trim(), 300)}`
       : null,
@@ -192,7 +192,7 @@ export function buildPublicGiveawayCard(input: {
   mainBlocks.push({ type: 'divider' });
   mainBlocks.push({
     type: 'text',
-    content: `-# Drop ID: \`${giveaway.slug}\` • Claiming opens a private ticket • ${brandName}`,
+    content: `-# Drop ID: \`${giveaway.slug}\` • Opens a private claim ticket • ${brandName}`,
   });
 
   return buildComponentsV2Message({
@@ -235,8 +235,8 @@ export function buildGiveawayClaimTicketCard(input: {
         `2️⃣ **Take a clear screenshot** showing the **Subscribed** button + channel name/handle, and **send the image right here in this chat**.`,
         '',
         isStaffOnly
-          ? '🛡️ *Staff will review your uploaded screenshot and deliver your prize with 1 click!*'
-          : '🤖 *SANU AI inspects your screenshot automatically in seconds (with instant Staff fallback) and unlocks your Key / Login & Panel Package!*',
+          ? '🛡️ *Upload your screenshot below — our Staff team will verify and unlock your prize shortly!*'
+          : '✨ *Upload your screenshot below — **SANU** verifies your subscription automatically and delivers your prize right away!*',
         '-# ⚠️ Strictly 1 claim per account per giveaway. Fake or reused screenshots will be rejected.',
       ]
     : [
@@ -255,7 +255,7 @@ export function buildGiveawayClaimTicketCard(input: {
   }
   if (!isInstantNoVerify) {
     buttons.push({
-      label: 'Re-check Screenshot',
+      label: 'Verify Latest Image',
       emoji: '🔄',
       style: 'secondary',
       customId: `giveaway:reverify:${claim.id}`,
@@ -280,7 +280,7 @@ export function buildGiveawayClaimTicketCard(input: {
           { type: 'divider' },
           {
             type: 'text',
-            content: `-# Claim #${claim.id} • Target: ${yt.channelName} (${yt.channelHandle}) • ${brandName}`,
+            content: `-# Claim #${claim.id} • Channel: ${yt.channelName} (${yt.channelHandle}) • ${brandName}`,
           },
         ],
       },
@@ -310,11 +310,11 @@ export function buildStaffReviewNoticeCard(input: {
           {
             type: 'text',
             content: [
-              `### 🛡️ Staff Verification Requested • Claim #${claim.id}`,
-              `• **User:** <@${claim.userId}>`,
+              `### 🛡️ Staff Review Requested • Claim #${claim.id}`,
+              `• **Member:** <@${claim.userId}>`,
               `• **Giveaway:** ${truncateText(giveaway.title, 100)}`,
-              `• **Check Note:** ${truncateText(input.reason, 280)}`,
-              input.confidence > 0 ? `• **AI Confidence:** ${input.confidence}%` : null,
+              `• **Note:** ${truncateText(input.reason, 280)}`,
+              input.confidence > 0 ? `• **Confidence:** ${input.confidence}%` : null,
               '',
               'Staff can **Approve & Deliver** or **Reject** with one click below (or in the Web Dashboard).',
             ]
@@ -366,6 +366,7 @@ export function buildGiveawayPrizeDeliveryCard(input: {
   readonly attachInDiscord: boolean;
   readonly attachmentName?: string | null;
   readonly downloadUrl?: string | null;
+  readonly isExternalDownloadUrl?: boolean;
   readonly grantedRoleId?: string | null;
   readonly guideChannelUrl?: string | null;
   readonly pingUser?: boolean;
@@ -379,7 +380,7 @@ export function buildGiveawayPrizeDeliveryCard(input: {
       {
         type: 'text',
         content: [
-          '✦ **🎁 GIVEAWAY VERIFIED • PRIZE DELIVERED** ✦',
+          '✦ **🎁 GIVEAWAY PRIZE DELIVERED** ✦',
           `-# ${input.guildName} • Claim #${claim.id} • Unlocked for <@${claim.userId}>`,
         ].join('\n'),
       } satisfies CardBlock,
@@ -390,7 +391,7 @@ export function buildGiveawayPrizeDeliveryCard(input: {
     `### ${truncateText(giveaway.title, 120)}`,
     linkedProduct ? `• **Panel:** ${truncateText(linkedProduct.title, 100)}` : null,
     input.filename
-      ? `• **Package:** \`${truncateText(input.filename, 100)}\` (${formatBytesHuman(input.byteSize)})`
+      ? `• **Package File:** \`${truncateText(input.filename, 100)}\` (${formatBytesHuman(input.byteSize)})`
       : null,
     input.sha256 ? `• **SHA-256:** \`${input.sha256.slice(0, 16)}...\`` : null,
     input.grantedRoleId ? `• **Access Role Granted:** <@&${input.grantedRoleId}>` : null,
@@ -407,7 +408,7 @@ export function buildGiveawayPrizeDeliveryCard(input: {
     mainBlocks.push({ type: 'divider' });
     mainBlocks.push({
       type: 'text',
-      content: `### 🔑 Your License Key\n\`\`\`\n${truncateText(claim.deliveredKey.trim(), 400)}\n\`\`\``,
+      content: `### 🔑 License Key\n\`${truncateText(claim.deliveredKey.trim(), 400)}\``,
     });
   }
 
@@ -419,17 +420,10 @@ export function buildGiveawayPrizeDeliveryCard(input: {
       .filter((l): l is string => l !== null)
       .join('\n');
 
-    const copyLines = [
-      claim.deliveredUsername?.trim() ? `Username: ${claim.deliveredUsername.trim()}` : null,
-      claim.deliveredPassword?.trim() ? `Password: ${claim.deliveredPassword.trim()}` : null,
-    ]
-      .filter((l): l is string => l !== null)
-      .join('\n');
-
     mainBlocks.push({ type: 'divider' });
     mainBlocks.push({
       type: 'text',
-      content: `### 👤 Account Login Credentials\n${fieldLines}\n\`\`\`\n${truncateText(copyLines, 400)}\n\`\`\``,
+      content: `### 👤 Account Login Credentials\n${fieldLines}`,
     });
   }
 
@@ -454,10 +448,10 @@ export function buildGiveawayPrizeDeliveryCard(input: {
   }
 
   const buttons: CardButtonSpec[] = [];
-  if (input.downloadUrl) {
+  if (input.downloadUrl && (!input.attachInDiscord || input.isExternalDownloadUrl)) {
     buttons.push({
       label: input.attachInDiscord
-        ? 'Mirror Download Link'
+        ? 'Download Link'
         : truncateText(`Download ${input.filename || giveaway.title}`, 75),
       emoji: '⬇️',
       style: 'link',
@@ -487,7 +481,7 @@ export function buildGiveawayPrizeDeliveryCard(input: {
   mainBlocks.push({ type: 'divider' });
   mainBlocks.push({
     type: 'text',
-    content: `-# Save your key/login & file, then click Done to automatically close your ticket • ${brandName}`,
+    content: `-# Save your login/key & download your package, then click Done to close your ticket • ${brandName}`,
   });
 
   return buildComponentsV2Message({

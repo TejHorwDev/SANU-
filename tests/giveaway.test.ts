@@ -138,7 +138,7 @@ describe('Giveaway & YouTube AI Verification System', () => {
     const fA = await giveawayService.fulfillClaimWithPrize({
       guildId,
       claimId: rA1.claim.id,
-      reviewedBy: 'SANU AI',
+      reviewedBy: 'SANU',
       aiVerdict: 'verified',
       aiConfidence: 97,
       screenshotHash: 'hash-alice-1',
@@ -326,12 +326,13 @@ describe('Giveaway & YouTube AI Verification System', () => {
       claim: res.claim,
       guildConfig: cfg,
     });
-    expect(ticketCard.components.length).toBeGreaterThan(0);
+    const ticketJson = JSON.stringify(ticketCard);
+    expect(ticketJson).not.toContain('SANU AI');
 
     const fulfilled = await giveawayService.fulfillClaimWithPrize({
       guildId,
       claimId: res.claim.id,
-      reviewedBy: 'SANU AI',
+      reviewedBy: 'SANU',
     });
     expect(fulfilled.ok).toBe(true);
     if (!fulfilled.ok) throw new Error('expected fulfilled');
@@ -346,10 +347,13 @@ describe('Giveaway & YouTube AI Verification System', () => {
       downloadUrl: 'https://www.mediafire.com/file/test/loader.zip/file',
       pingUser: true,
     });
-    expect(JSON.stringify(deliveryCard)).toContain('FREE-KEY-1');
-    expect(JSON.stringify(deliveryCard)).toContain('user1');
-    expect(JSON.stringify(deliveryCard)).toContain('pass1');
-    expect(JSON.stringify(deliveryCard)).toContain(`giveaway:done:${fulfilled.claim.id}:${guildId}`);
+    const deliveryJson = JSON.stringify(deliveryCard);
+    expect(deliveryJson).toContain('FREE-KEY-1');
+    expect(deliveryJson).toContain('user1');
+    expect(deliveryJson).toContain('pass1');
+    expect(deliveryJson).not.toContain('Username: user1');
+    expect(deliveryJson).not.toContain('SANU AI');
+    expect(deliveryJson).toContain(`giveaway:done:${fulfilled.claim.id}:${guildId}`);
   });
 
   it('requires screenshot prompt in staff_only & ai_with_fallback, handles Done close from DM, and never re-sends distributed logins', async () => {

@@ -544,6 +544,7 @@ export async function deliverVerifiedGiveawayPrize(input: {
       attachInDiscord: withAttachment && canAttach,
       attachmentName: loadedBinary?.filename ?? null,
       downloadUrl: effectiveDownloadUrl,
+      isExternalDownloadUrl: Boolean(externalDownloadUrl),
       grantedRoleId,
       guideChannelUrl,
       pingUser: true,
@@ -604,10 +605,10 @@ export async function deliverVerifiedGiveawayPrize(input: {
               {
                 type: 'text',
                 content: [
-                  '### ✅ Verified! Prize Sent to Your Direct Messages (DM)',
-                  `Your Key / Login & Package for **${truncateText(fulfillment.giveaway.title, 100)}** has been sent privately to your Discord DM!`,
+                  '### ✅ Verified! Prize Sent to Your DMs',
+                  `Your giveaway credentials & package for **${truncateText(fulfillment.giveaway.title, 100)}** have been sent privately to your Discord DM.`,
                   '',
-                  'Check your DMs now, save your credentials & package, then click **Done — Close Ticket** below to auto-close this ticket.',
+                  'Check your DMs now, save your login/key & download, then click **Done — Close Ticket** below to close this ticket automatically.',
                 ].join('\n'),
               },
               { type: 'divider' },
@@ -790,7 +791,7 @@ export async function processGiveawayScreenshotAttachment(input: {
       channel,
       claim,
       giveaway,
-      reviewedBy: `SANU AI (${verify.modelUsed ?? 'gemini'})`,
+      reviewedBy: `SANU (${verify.modelUsed ?? 'Auto-Verify'})`,
       aiVerdict: 'verified',
       aiConfidence: verify.confidence,
       aiReason: verify.reason,
@@ -1078,7 +1079,7 @@ export async function completeGiveawayClaimDone(input: {
   if (channel && 'send' in channel) {
     await channel
       .send({
-        content: `✅ Marked **Done** by <@${actorUserId}>! Archiving transcript & closing this channel automatically in 3 seconds...`,
+        content: `✅ Confirmed **Done** by <@${actorUserId}> — archiving transcript & closing this ticket in 3 seconds...`,
         allowedMentions: { users: [actorUserId] },
       })
       .catch(() => undefined);

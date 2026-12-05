@@ -504,7 +504,7 @@ export default function GiveawaysClient({
 
   return (
     <DashboardShell
-      title="Giveaways & YouTube AI Verification"
+      title="Giveaways & YouTube Verification"
       subtitle="Host limited key/login & panel drops with 1-claim-per-account protection and automatic YouTube screenshot verification"
       guildName={state.entities.guild?.name || `Server ${state.guildId}`}
       brandName={state.config.brandName}
@@ -581,14 +581,14 @@ export default function GiveawaysClient({
 
         <div className="card-obsidian p-4">
           <div className="flex items-center justify-between text-xs text-zinc-400">
-            <span>Google AI Vision</span>
+            <span>Auto Verification</span>
             <Bot
               className={`h-4 w-4 ${state.config.hasGeminiApiKey ? 'text-emerald-400' : 'text-amber-400'}`}
             />
           </div>
           <div className="mt-2 text-sm font-semibold text-zinc-100">
             {state.config.hasGeminiApiKey
-              ? `Connected (${state.config.geminiKeyLast4 ? `••••${state.config.geminiKeyLast4}` : 'env'})`
+              ? `SANU Active (${state.config.geminiKeyLast4 ? `••••${state.config.geminiKeyLast4}` : 'env'})`
               : 'Manual Staff Review'}
           </div>
           <div className="mt-0.5 text-[11px] text-zinc-500">
@@ -776,9 +776,9 @@ export default function GiveawaysClient({
 
                   {claim.aiReason && (
                     <div className="rounded border border-white/5 bg-[#12151d] px-2.5 py-2 text-[11px] text-zinc-300">
-                      <span className="font-semibold text-zinc-200">Check Note:</span> {claim.aiReason}
+                      <span className="font-semibold text-zinc-200">Note:</span> {claim.aiReason}
                       {claim.aiConfidence !== null && claim.aiConfidence > 0
-                        ? ` (${claim.aiConfidence}% confidence)`
+                        ? ` (${claim.aiConfidence}% match)`
                         : ''}
                     </div>
                   )}
@@ -1152,8 +1152,8 @@ export default function GiveawaysClient({
                 [
                   {
                     id: 'ai_with_fallback',
-                    title: '🤖 AI Auto-Verify + Staff Fallback',
-                    desc: 'Opens ticket, asks screenshot, Gemini AI verifies (pings Staff if busy/no key).',
+                    title: '✨ SANU Auto-Verify + Staff Fallback',
+                    desc: 'Opens ticket, asks screenshot, SANU verifies automatically (pings Staff if needed).',
                   },
                   {
                     id: 'staff_only',

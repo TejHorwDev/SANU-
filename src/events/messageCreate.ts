@@ -63,7 +63,7 @@ export const messageCreateEvent = defineEvent({
     activeClaimScans.add(claim.id);
     const statusMsg = await message
       .reply({
-        content: '🔎 Inspecting your YouTube subscription screenshot with SANU AI...',
+        content: '🔎 Checking your YouTube subscription screenshot now...',
       })
       .catch(() => null);
 

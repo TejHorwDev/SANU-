@@ -236,7 +236,7 @@ export async function analyzeScreenshotWithGemini(input: {
     return {
       verdict: 'needs_staff',
       confidence: 0,
-      reason: 'Google AI (Gemini) API key is not configured yet — queued for quick Staff approval.',
+      reason: 'Auto-verification not active yet — queued for quick Staff approval.',
       screenshotHash: input.image.sha256,
     };
   }
@@ -297,7 +297,7 @@ export async function analyzeScreenshotWithGemini(input: {
         return {
           verdict: 'needs_staff',
           confidence: 0,
-          reason: 'Google AI free-tier rate limit reached right now — queued for Staff manual verification.',
+          reason: 'Auto-verification busy right now — queued for quick Staff approval.',
           screenshotHash: input.image.sha256,
           modelUsed: model,
         };
@@ -309,7 +309,7 @@ export async function analyzeScreenshotWithGemini(input: {
         return {
           verdict: 'needs_staff',
           confidence: 0,
-          reason: `Google AI API key needs checking (HTTP ${response.status}) — queued for Staff verification.`,
+          reason: `Auto-verification key needs checking (HTTP ${response.status}) — queued for Staff approval.`,
           screenshotHash: input.image.sha256,
           modelUsed: model,
         };
@@ -319,7 +319,7 @@ export async function analyzeScreenshotWithGemini(input: {
         return {
           verdict: 'needs_staff',
           confidence: 0,
-          reason: `AI verification temporarily unavailable (HTTP ${response.status}) — queued for Staff review.`,
+          reason: `Auto-verification temporarily unavailable (HTTP ${response.status}) — queued for Staff approval.`,
           screenshotHash: input.image.sha256,
           modelUsed: model,
         };
@@ -337,7 +337,7 @@ export async function analyzeScreenshotWithGemini(input: {
         return {
           verdict: 'needs_staff',
           confidence: 0,
-          reason: 'AI response could not be parsed cleanly — queued for Staff confirmation.',
+          reason: 'Screenshot response was unclear — queued for Staff confirmation.',
           screenshotHash: input.image.sha256,
           modelUsed: model,
         };
@@ -391,7 +391,7 @@ export async function analyzeScreenshotWithGemini(input: {
       return {
         verdict: 'needs_staff',
         confidence: 0,
-        reason: 'AI check timed out — Staff can approve your screenshot with one click.',
+        reason: 'Auto-verification timed out — queued for quick Staff approval.',
         screenshotHash: input.image.sha256,
         modelUsed: model,
       };

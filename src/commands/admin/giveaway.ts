@@ -250,7 +250,7 @@ export async function handleGiveawayButton(
     }
 
     await interaction.editReply({
-      content: '🔎 Re-checking your latest screenshot with SANU AI now...',
+      content: '🔎 Checking your latest screenshot now...',
     });
 
     await processGiveawayScreenshotAttachment({
@@ -360,7 +360,7 @@ export const giveawayCommand: BotCommand = {
             .setName('verify_mode')
             .setDescription('How YouTube subscription screenshots are verified')
             .addChoices(
-              { name: 'AI Auto-Verify + Staff Fallback (Recommended)', value: 'ai_with_fallback' },
+              { name: 'SANU Auto-Verify + Staff Fallback (Recommended)', value: 'ai_with_fallback' },
               { name: 'Staff Manual Screenshot Approval Only', value: 'staff_only' },
               { name: 'No Verification (Instant Release)', value: 'none' },
             ),
