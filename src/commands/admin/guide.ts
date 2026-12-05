@@ -1,16 +1,21 @@
+import { createHash } from 'node:crypto';
 import {
   ChannelType,
   MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
+  type ButtonInteraction,
   type Guild,
   type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
 } from 'discord.js';
 import type { GuideSectionItem } from '../../db/schema.js';
 import type { GuideRow } from '../../services/guideService.js';
+import { MAX_DISCORD_ATTACHMENT_BYTES, parseDbMediaUri } from '../../services/mediaService.js';
 import type { BotClient, BotCommand } from '../../types/bot.js';
 import { ensureAdminCommand } from '../../utils/adminGuard.js';
+import { buildComponentsV2Message, INDRA_COLORS, type CardButtonSpec } from '../../utils/cardBuilder.js';
+import { buildSignedDownloadUrl } from '../../utils/downloadToken.js';
 import {
   ACCENT_CHOICES,
   ACCENT_COLOR_MAP,
@@ -86,7 +91,7 @@ async function syncGuideCard(
   mediaChanged = false,
 ) {
   const payload = buildGuideCard(guide);
-  const attachments = buildPanelSyncAttachments([guide.bannerUrl], mediaChanged);
+  const attachments = buildPanelSyncAttachments([guide.thumbnailUrl, guide.bannerUrl], mediaChanged);
   const result = await client.panelService!.syncDiscordPanel({
     guild,
     panelKey: `guide:${guide.slug}`,
@@ -103,6 +108,164 @@ async function syncGuideCard(
     result.messageId,
   );
   return result;
+}
+
+/**
+ * Handle Vault-hosted resource download buttons embedded on #STUFFS guide cards (`guide:dl:<slug>:sec:<idx>` / `:btn:<idx>`).
+ */
+export async function handleGuideButton(
+  interaction: ButtonInteraction,
+  client: BotClient,
+): Promise<void> {
+  if (!interaction.customId.startsWith('guide:dl:')) {
+    return;
+  }
+  if (!interaction.inGuild() || !interaction.guild || !client.guideService) {
+    await interaction.reply({
+      content: 'Guide download service is temporarily unavailable.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  const tail = interaction.customId.slice('guide:dl:'.length);
+  const parts = tail.split(':');
+  const slug = parts[0];
+  const kind = parts[1];
+  const index = Number.parseInt(parts[2] ?? '', 10);
+
+  if (!slug || !['sec', 'btn'].includes(kind ?? '') || !Number.isFinite(index) || index < 0) {
+    await interaction.reply({
+      content: 'Invalid resource button.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  const guide = await client.guideService.getGuide(interaction.guild.id, slug);
+  if (!guide) {
+    await interaction.reply({
+      content: `Resource card \`${slug}\` no longer exists.`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  const rawUrl =
+    kind === 'sec'
+      ? guide.sectionsJson[index]?.linkUrl
+      : guide.buttonsJson?.[index]?.url;
+  const label =
+    kind === 'sec'
+      ? guide.sectionsJson[index]?.linkLabel || guide.sectionsJson[index]?.heading || guide.title
+      : guide.buttonsJson?.[index]?.label || guide.title;
+
+  const parsedVault = parseDbMediaUri(rawUrl);
+  if (!parsedVault || !client.mediaService) {
+    await interaction.reply({
+      content: 'This download asset is no longer attached in the vault.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const binary = await client.mediaService.getMediaBinary(parsedVault.id);
+  if (!binary) {
+    await interaction.editReply({
+      content: `File \`${parsedVault.filename}\` was not found in Neon Vault.`,
+    });
+    return;
+  }
+
+  const sha256 = createHash('sha256').update(binary.buffer).digest('hex');
+  const signedUrl = buildSignedDownloadUrl(
+    {
+      assetId: parsedVault.id,
+      guildId: interaction.guild.id,
+      productSlug: guide.slug,
+      userId: interaction.user.id,
+      ttlSeconds: 24 * 3600,
+    },
+    { discordToken: client.env?.DISCORD_TOKEN },
+  );
+
+  const canAttach = binary.buffer.byteLength <= MAX_DISCORD_ATTACHMENT_BYTES;
+  if (!canAttach && !signedUrl) {
+    await interaction.editReply({
+      content: `"${binary.filename}" exceeds Discord's 9.5 MB upload limit and signed web downloads are unavailable.`,
+    });
+    return;
+  }
+
+  const buildReplyCard = (attachInDiscord: boolean) => {
+    const buttons: CardButtonSpec[] = [];
+    if (signedUrl) {
+      buttons.push({
+        label: attachInDiscord
+          ? 'Mirror Download Link'
+          : truncateText(`Download ${binary.filename}`, 80),
+        emoji: '⬇️',
+        style: 'link',
+        url: signedUrl,
+      });
+    }
+
+    return buildComponentsV2Message({
+      containers: [
+        {
+          accentColor: guide.accentColor ?? INDRA_COLORS.CYAN,
+          blocks: [
+            {
+              type: 'text',
+              content: [
+                `### 📦 ${truncateText(label, 120)}`,
+                `• **From Guide:** ${truncateText(guide.title, 100)}`,
+                `• **File:** \`${binary.filename}\` (${(binary.buffer.byteLength / 1024).toFixed(1)} KB)`,
+                `• **SHA-256:** \`${sha256.slice(0, 16)}...\``,
+              ].join('\n'),
+            },
+            ...(attachInDiscord
+              ? ([
+                  { type: 'divider' },
+                  { type: 'file', url: `attachment://${binary.filename}` },
+                ] as const)
+              : []),
+            ...(buttons.length > 0
+              ? ([
+                  { type: 'divider' },
+                  { type: 'buttons', buttons },
+                ] as const)
+              : []),
+            { type: 'divider' },
+            {
+              type: 'text',
+              content: `-# ${interaction.guild!.name} • Requested by ${interaction.user.username}`,
+            },
+          ],
+        },
+      ],
+    });
+  };
+
+  try {
+    const payload = buildReplyCard(canAttach);
+    await interaction.editReply({
+      ...payload,
+      ...(canAttach ? { files: [{ attachment: binary.buffer, name: binary.filename }] } : {}),
+      flags: MessageFlags.IsComponentsV2,
+    });
+  } catch (err) {
+    if (signedUrl) {
+      await interaction.editReply({
+        ...buildReplyCard(false),
+        flags: MessageFlags.IsComponentsV2,
+      });
+    } else {
+      throw err;
+    }
+  }
 }
 
 /**
@@ -191,7 +354,12 @@ export async function handleGuideModal(
   const title = interaction.fields.getTextInputValue('guide_title').trim() || existing.title;
   const rawSubtitle = interaction.fields.getTextInputValue('guide_subtitle').trim();
   const rawSections = interaction.fields.getTextInputValue('guide_sections');
-  const parsedSections = parseGuideSectionsFromText(rawSections);
+  const parsedSections = parseGuideSectionsFromText(rawSections).map((sec, idx) => ({
+    ...sec,
+    linkLabel: existing.sectionsJson[idx]?.linkLabel ?? null,
+    linkUrl: existing.sectionsJson[idx]?.linkUrl ?? null,
+    linkEmoji: existing.sectionsJson[idx]?.linkEmoji ?? null,
+  }));
 
   const updated = await client.guideService.upsertGuide(interaction.guild.id, {
     slug,

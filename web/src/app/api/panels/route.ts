@@ -36,13 +36,37 @@ export async function POST(req: NextRequest) {
           ? hexToIntColor(body.accentHex)
           : undefined;
 
+    const buttons = Array.isArray(body.buttons)
+      ? body.buttons
+          .filter(
+            (b): b is { id?: string; label: string; url: string; emoji?: string } =>
+              Boolean(b && typeof b === 'object'),
+          )
+          .map((b, idx) => ({
+            id: String(b.id ?? `ann-${idx + 1}`).trim(),
+            label: String(b.label ?? '').trim(),
+            url: String(b.url ?? '').trim(),
+            ...(typeof b.emoji === 'string' && b.emoji.trim() ? { emoji: b.emoji.trim() } : {}),
+          }))
+          .filter((b) => b.label && b.url)
+      : [];
+
     const bridge = await callBotBridge('/internal/post/announcement', 'POST', {
       guildId: auth.guildId,
       channelId: typeof body.channelId === 'string' && body.channelId ? body.channelId : null,
       title,
       message,
       tag: typeof body.tag === 'string' && body.tag.trim() ? body.tag.trim() : undefined,
+      thumbnailUrl:
+        typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
+          ? body.thumbnailUrl.trim()
+          : null,
       bannerUrl: typeof body.bannerUrl === 'string' && body.bannerUrl.trim() ? body.bannerUrl.trim() : null,
+      footerText:
+        typeof body.footerText === 'string' && body.footerText.trim()
+          ? body.footerText.trim()
+          : null,
+      buttons,
       pingMode: body.pingMode ?? 'none',
       accentColor,
       authorTag: auth.session.username,

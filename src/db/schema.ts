@@ -47,6 +47,26 @@ export interface ProductButtonConfig {
 export interface GuideSectionItem {
   heading: string;
   body: string;
+  linkLabel?: string | null;
+  linkUrl?: string | null;
+  linkEmoji?: string | null;
+}
+
+export interface GuideButtonItem {
+  id: string;
+  label: string;
+  url: string;
+  emoji?: string | null;
+  note?: string | null;
+}
+
+export interface GuideLayoutConfig {
+  showHeader?: boolean;
+  showFooter?: boolean;
+  showFaq?: boolean;
+  showDownloadList?: boolean;
+  faqPlaceholder?: string | null;
+  pingTarget?: string | null;
 }
 
 export interface GuideFaqItem {
@@ -141,8 +161,13 @@ export const guides = pgTable(
     slug: text('slug').notNull(),
     title: text('title').notNull(),
     subtitle: text('subtitle'),
+    eyebrow: text('eyebrow'),
+    footerText: text('footer_text'),
     sectionsJson: jsonb('sections_json').$type<GuideSectionItem[]>().notNull().default([]),
+    buttonsJson: jsonb('buttons_json').$type<GuideButtonItem[]>().notNull().default([]),
     faqItemsJson: jsonb('faq_items_json').$type<GuideFaqItem[]>().notNull().default([]),
+    layoutConfigJson: jsonb('layout_config_json').$type<GuideLayoutConfig>().notNull().default({}),
+    thumbnailUrl: text('thumbnail_url'),
     bannerUrl: text('banner_url'),
     accentColor: integer('accent_color').notNull().default(0xef4444),
     channelId: text('channel_id'),

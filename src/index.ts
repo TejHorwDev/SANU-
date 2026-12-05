@@ -1,7 +1,7 @@
 import { Events } from 'discord.js';
 import { createBotClient } from './client.js';
 import { handleAnnounceModal } from './commands/admin/announce.js';
-import { handleGuideModal, handleGuideSelectMenu } from './commands/admin/guide.js';
+import { handleGuideButton, handleGuideModal, handleGuideSelectMenu } from './commands/admin/guide.js';
 import { handleRulesModal } from './commands/admin/rules.js';
 import { handleSetupButton } from './commands/admin/setup.js';
 import {
@@ -93,6 +93,9 @@ async function bootstrap(): Promise<void> {
 
   client.buttons.set('setup', async (interaction) => {
     await handleSetupButton(interaction);
+  });
+  client.buttons.set('guide', async (interaction, botClient) => {
+    await handleGuideButton(interaction, botClient);
   });
   client.buttons.set('shop', async (interaction, botClient) => {
     await handleShopButton(interaction, botClient);

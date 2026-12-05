@@ -131,6 +131,10 @@ export async function loadReviewPanelConfig(
       typeof raw?.footerText === 'string' && raw.footerText.trim()
         ? raw.footerText
         : DEFAULT_REVIEW_PANEL_CONFIG.footerText,
+    buttonLabel: typeof raw?.buttonLabel === 'string' ? raw.buttonLabel : null,
+    viewButtonLabel: typeof raw?.viewButtonLabel === 'string' ? raw.viewButtonLabel : null,
+    showRatingBreakdown:
+      typeof raw?.showRatingBreakdown === 'boolean' ? raw.showRatingBreakdown : true,
     thumbnailUrl: raw?.thumbnailUrl ?? DEFAULT_REVIEW_PANEL_CONFIG.thumbnailUrl,
     bannerUrl: raw?.bannerUrl ?? DEFAULT_REVIEW_PANEL_CONFIG.bannerUrl,
     accentColor:

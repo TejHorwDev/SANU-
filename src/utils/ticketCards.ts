@@ -16,8 +16,12 @@ import { truncateText } from './validation.js';
 
 export interface TicketPanelConfig {
   title: string;
+  eyebrow?: string | null;
   description: string;
   footerText: string;
+  selectPlaceholder?: string | null;
+  showCategorySelect?: boolean;
+  showQuickButtons?: boolean;
   thumbnailUrl?: string | null;
   bannerUrl?: string | null;
   accentColor?: number;
@@ -25,9 +29,13 @@ export interface TicketPanelConfig {
 
 export const DEFAULT_TICKET_PANEL_CONFIG: TicketPanelConfig = {
   title: 'SUPPORT & PURCHASE DESK',
+  eyebrow: 'Fast Response • Private 1-on-1 Support & Order Processing',
   description:
     'Need to buy a product, ask technical questions, or request a custom bot/panel? Pick a category below to open a private 1-on-1 channel with our team.',
   footerText: 'INDRA BOT SYSTEM • Private Encrypted Support Channels',
+  selectPlaceholder: 'Select ticket type to open a private channel...',
+  showCategorySelect: true,
+  showQuickButtons: true,
   thumbnailUrl: null,
   bannerUrl: null,
   accentColor: INDRA_COLORS.RED,
@@ -55,13 +63,16 @@ export function buildTicketPanelCard(
     });
   }
 
+  const eyebrow =
+    config.eyebrow?.trim() || 'Fast Response • Private 1-on-1 Support & Order Processing';
+
   containers.push({
     blocks: [
       {
         type: 'text',
         content: [
           `✦ **🎫 ${truncateText(config.title, 120)}** ✦`,
-          `-# Fast Response • Private 1-on-1 Support & Order Processing`,
+          `-# ${truncateText(eyebrow, 160)}`,
         ].join('\n'),
       },
     ],
@@ -85,26 +96,36 @@ export function buildTicketPanelCard(
     mainBlocks.push({ type: 'text', content: bodyLines });
   }
 
-  mainBlocks.push({ type: 'divider' });
-  mainBlocks.push({
-    type: 'select',
-    customId: 'ticket:panel:select',
-    placeholder: 'Select ticket type to open a private channel...',
-    options: TICKET_CATEGORIES.map((cat) => ({
-      label: cat.label,
-      value: cat.id,
-      description: truncateText(cat.description, 100),
-      emoji: cat.emoji,
-    })),
-  });
+  if (config.showCategorySelect !== false) {
+    mainBlocks.push({ type: 'divider' });
+    mainBlocks.push({
+      type: 'select',
+      customId: 'ticket:panel:select',
+      placeholder: truncateText(
+        config.selectPlaceholder?.trim() || 'Select ticket type to open a private channel...',
+        150,
+      ),
+      options: TICKET_CATEGORIES.map((cat) => ({
+        label: cat.label,
+        value: cat.id,
+        description: truncateText(cat.description, 100),
+        emoji: cat.emoji,
+      })),
+    });
+  }
 
-  const quickButtons: CardButtonSpec[] = TICKET_CATEGORIES.map((cat, idx) => ({
-    label: cat.label,
-    emoji: cat.emoji,
-    style: idx === 0 ? 'success' : idx === 1 ? 'primary' : 'secondary',
-    customId: `ticket:open:${cat.id}`,
-  }));
-  mainBlocks.push({ type: 'buttons', buttons: quickButtons });
+  if (config.showQuickButtons !== false) {
+    if (config.showCategorySelect === false) {
+      mainBlocks.push({ type: 'divider' });
+    }
+    const quickButtons: CardButtonSpec[] = TICKET_CATEGORIES.map((cat, idx) => ({
+      label: cat.label,
+      emoji: cat.emoji,
+      style: idx === 0 ? 'success' : idx === 1 ? 'primary' : 'secondary',
+      customId: `ticket:open:${cat.id}`,
+    }));
+    mainBlocks.push({ type: 'buttons', buttons: quickButtons });
+  }
 
   mainBlocks.push({ type: 'divider' });
   const staffSummary =

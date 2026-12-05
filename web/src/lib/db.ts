@@ -60,6 +60,11 @@ export async function ensureDashboardDb(): Promise<Pool> {
       ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS global_accent_color INTEGER NOT NULL DEFAULT 15680580;
       ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS brand_name TEXT NOT NULL DEFAULT 'INDRA BOT SYSTEM';
       ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS review_submit_channel_id TEXT;
+      ALTER TABLE guides ADD COLUMN IF NOT EXISTS eyebrow TEXT;
+      ALTER TABLE guides ADD COLUMN IF NOT EXISTS footer_text TEXT;
+      ALTER TABLE guides ADD COLUMN IF NOT EXISTS buttons_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+      ALTER TABLE guides ADD COLUMN IF NOT EXISTS layout_config_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE guides ADD COLUMN IF NOT EXISTS thumbnail_url TEXT;
       ALTER TABLE products ADD COLUMN IF NOT EXISTS distribution_mode TEXT NOT NULL DEFAULT 'paid';
       ALTER TABLE products ADD COLUMN IF NOT EXISTS package_url TEXT;
       ALTER TABLE products ADD COLUMN IF NOT EXISTS package_notes TEXT;

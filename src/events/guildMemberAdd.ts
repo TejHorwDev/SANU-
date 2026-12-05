@@ -31,6 +31,11 @@ export async function loadWelcomeConfig(
       typeof raw?.subtitle === 'string' && raw.subtitle.trim()
         ? raw.subtitle
         : DEFAULT_WELCOME_CONFIG.subtitle,
+    eyebrow: typeof raw?.eyebrow === 'string' ? raw.eyebrow : null,
+    greetingHeading: typeof raw?.greetingHeading === 'string' ? raw.greetingHeading : null,
+    pingText: typeof raw?.pingText === 'string' ? raw.pingText : null,
+    footerText: typeof raw?.footerText === 'string' ? raw.footerText : null,
+    thumbnailUrl: raw?.thumbnailUrl ?? null,
     bannerUrl: raw?.bannerUrl ?? DEFAULT_WELCOME_CONFIG.bannerUrl,
     bannerLocalPath:
       typeof raw?.bannerLocalPath === 'string' && raw.bannerLocalPath.trim()
@@ -45,6 +50,9 @@ export async function loadWelcomeConfig(
         ? raw.accentColor
         : guildConfig?.globalAccentColor ?? DEFAULT_WELCOME_CONFIG.accentColor,
     pingUser: typeof raw?.pingUser === 'boolean' ? raw.pingUser : DEFAULT_WELCOME_CONFIG.pingUser,
+    showQuickStart: typeof raw?.showQuickStart === 'boolean' ? raw.showQuickStart : true,
+    quickStartTitle: typeof raw?.quickStartTitle === 'string' ? raw.quickStartTitle : null,
+    customButtons: Array.isArray(raw?.customButtons) ? raw.customButtons : [],
   };
 }
 
@@ -55,9 +63,22 @@ export async function resolveWelcomeMediaForDispatch(
 ): Promise<{
   files: Array<{ attachment: string | Buffer; name: string }>;
   bannerUrl: string | null | undefined;
+  thumbnailUrl: string | null | undefined;
 }> {
   const files: Array<{ attachment: string | Buffer; name: string }> = [];
   let resolvedBannerUrl = welcomeConfig.bannerUrl;
+  let resolvedThumbnailUrl = welcomeConfig.thumbnailUrl;
+
+  if (welcomeConfig.thumbnailUrl?.startsWith('dbmedia://') && client.mediaService) {
+    const thumbFiles = await client.mediaService.resolveDiscordAttachments([
+      welcomeConfig.thumbnailUrl,
+    ]);
+    if (thumbFiles.length > 0) {
+      files.push(...thumbFiles);
+    } else {
+      resolvedThumbnailUrl = null;
+    }
+  }
 
   if (welcomeConfig.bannerUrl?.startsWith('dbmedia://') && client.mediaService) {
     const dbFiles = await client.mediaService.resolveDiscordAttachments([welcomeConfig.bannerUrl]);
@@ -85,7 +106,7 @@ export async function resolveWelcomeMediaForDispatch(
     }
   }
 
-  return { files, bannerUrl: resolvedBannerUrl };
+  return { files, bannerUrl: resolvedBannerUrl, thumbnailUrl: resolvedThumbnailUrl };
 }
 
 /**
@@ -116,6 +137,7 @@ export async function dispatchWelcomeMessage(
   const effectiveConfig: WelcomePanelConfig = {
     ...welcomeConfig,
     bannerUrl: media.bannerUrl,
+    thumbnailUrl: media.thumbnailUrl,
     accentColor: welcomeConfig.accentColor ?? guildConfig?.globalAccentColor,
   };
 

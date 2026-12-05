@@ -8,13 +8,19 @@ export interface PreviewButtonSpec {
   tone?: 'primary' | 'secondary' | 'success' | 'danger';
 }
 
+export interface PreviewSectionSpec {
+  heading?: string;
+  body: string;
+  buttonLabel?: string | null;
+}
+
 interface DiscordCardPreviewProps {
   brandName?: string;
   accentHex: string;
   eyebrow?: string;
   title: string;
   subtitle?: string | null;
-  sections?: Array<{ heading?: string; body: string }>;
+  sections?: PreviewSectionSpec[];
   thumbnailUrl?: string | null;
   bannerUrl?: string | null;
   selectPlaceholder?: string;
@@ -135,13 +141,20 @@ export default function DiscordCardPreview({
           {sections.length > 0 && (
             <div className="space-y-2.5 border-t border-[#3f4147] pt-2.5">
               {sections.map((sec, idx) => (
-                <div key={idx} className="space-y-0.5">
-                  {sec.heading && (
-                    <p className="text-xs font-semibold text-white">{sec.heading}</p>
+                <div key={idx} className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    {sec.heading && (
+                      <p className="text-xs font-semibold text-white">{sec.heading}</p>
+                    )}
+                    <p className="whitespace-pre-line text-xs leading-relaxed text-[#dbdee1]">
+                      {sec.body}
+                    </p>
+                  </div>
+                  {sec.buttonLabel && (
+                    <span className="shrink-0 rounded bg-[#4e5058] px-2.5 py-1 text-[11px] font-medium text-zinc-100">
+                      {sec.buttonLabel}
+                    </span>
                   )}
-                  <p className="whitespace-pre-line text-xs leading-relaxed text-[#dbdee1]">
-                    {sec.body}
-                  </p>
                 </div>
               ))}
             </div>

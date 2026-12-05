@@ -58,6 +58,7 @@ export async function loadTicketPanelConfig(
       typeof raw?.title === 'string' && raw.title.trim()
         ? raw.title
         : DEFAULT_TICKET_PANEL_CONFIG.title,
+    eyebrow: typeof raw?.eyebrow === 'string' ? raw.eyebrow : null,
     description:
       typeof raw?.description === 'string' && raw.description.trim()
         ? raw.description
@@ -66,6 +67,10 @@ export async function loadTicketPanelConfig(
       typeof raw?.footerText === 'string' && raw.footerText.trim()
         ? raw.footerText
         : DEFAULT_TICKET_PANEL_CONFIG.footerText,
+    selectPlaceholder: typeof raw?.selectPlaceholder === 'string' ? raw.selectPlaceholder : null,
+    showCategorySelect:
+      typeof raw?.showCategorySelect === 'boolean' ? raw.showCategorySelect : true,
+    showQuickButtons: typeof raw?.showQuickButtons === 'boolean' ? raw.showQuickButtons : true,
     thumbnailUrl: raw?.thumbnailUrl ?? DEFAULT_TICKET_PANEL_CONFIG.thumbnailUrl,
     bannerUrl: raw?.bannerUrl ?? DEFAULT_TICKET_PANEL_CONFIG.bannerUrl,
     accentColor:

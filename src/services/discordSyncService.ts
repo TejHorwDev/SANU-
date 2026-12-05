@@ -55,16 +55,21 @@ async function loadStoredRulesConfig(client: BotClient, guildId: string): Promis
       typeof raw?.subtitle === 'string' && raw.subtitle.trim()
         ? raw.subtitle
         : DEFAULT_RULES_CONFIG.subtitle,
+    eyebrow: typeof raw?.eyebrow === 'string' ? raw.eyebrow : null,
+    sectionHeading: typeof raw?.sectionHeading === 'string' ? raw.sectionHeading : null,
     rulesText:
       typeof raw?.rulesText === 'string' && raw.rulesText.trim()
         ? raw.rulesText
         : DEFAULT_RULES_CONFIG.rulesText,
+    footerText: typeof raw?.footerText === 'string' ? raw.footerText : null,
     thumbnailUrl: raw?.thumbnailUrl ?? DEFAULT_RULES_CONFIG.thumbnailUrl,
     bannerUrl: raw?.bannerUrl ?? DEFAULT_RULES_CONFIG.bannerUrl,
     accentColor:
       typeof raw?.accentColor === 'number'
         ? raw.accentColor
         : guildConfig?.globalAccentColor ?? DEFAULT_RULES_CONFIG.accentColor,
+    pingMode: raw?.pingMode ?? 'none',
+    buttons: Array.isArray(raw?.buttons) ? raw.buttons : [],
   };
 }
 
@@ -74,10 +79,12 @@ async function loadStoredLinksConfig(client: BotClient, guildId: string): Promis
   const raw = panel?.payloadJson as Partial<LinksPanelConfig> | undefined;
   return {
     title: typeof raw?.title === 'string' && raw.title.trim() ? raw.title : DEFAULT_LINKS_CONFIG.title,
+    eyebrow: typeof raw?.eyebrow === 'string' ? raw.eyebrow : null,
     description:
       typeof raw?.description === 'string' && raw.description.trim()
         ? raw.description
         : DEFAULT_LINKS_CONFIG.description,
+    footerText: typeof raw?.footerText === 'string' ? raw.footerText : null,
     pingMembers:
       typeof raw?.pingMembers === 'boolean' ? raw.pingMembers : DEFAULT_LINKS_CONFIG.pingMembers,
     thumbnailUrl: raw?.thumbnailUrl ?? DEFAULT_LINKS_CONFIG.thumbnailUrl,
@@ -199,7 +206,19 @@ export async function syncPanelFromDashboard(
     const channelId = guildConfig?.rulesChannelId;
     if (!channelId) throw new Error('Map the Rules channel first.');
     const config = await loadStoredRulesConfig(client, guildId);
-    const payload = buildRulesCard(config, new Date());
+    let pingText: string | undefined;
+    let allowedMentions: MessageCreateOptions['allowedMentions'] | undefined;
+    if (config.pingMode === 'everyone') {
+      pingText = '@everyone';
+      allowedMentions = { parse: ['everyone'] };
+    } else if (config.pingMode === 'members' && guildConfig?.memberRoleId) {
+      pingText = `<@&${guildConfig.memberRoleId}>`;
+      allowedMentions = { roles: [guildConfig.memberRoleId] };
+    } else if (config.pingMode === 'clients' && guildConfig?.clientRoleId) {
+      pingText = `<@&${guildConfig.clientRoleId}>`;
+      allowedMentions = { roles: [guildConfig.clientRoleId] };
+    }
+    const payload = buildRulesCard(config, new Date(), pingText);
     const attachments = buildPanelSyncAttachments(
       [config.thumbnailUrl, config.bannerUrl],
       mediaChanged,
@@ -208,7 +227,11 @@ export async function syncPanelFromDashboard(
       guild,
       panelKey: 'rules',
       channelId,
-      payload: attachments.files ? { ...payload, files: attachments.files } : payload,
+      payload: {
+        ...payload,
+        ...(allowedMentions ? { allowedMentions } : {}),
+        ...(attachments.files ? { files: attachments.files } : {}),
+      },
       fallbackFiles: attachments.fallbackFiles,
       clearAttachments: attachments.clearAttachments,
       metadata: config as unknown as Record<string, unknown>,
@@ -440,14 +463,36 @@ export async function syncGuideFromDashboard(
     `guide:${guide.slug}` as `guide:requirements`,
     targetChannelId,
   );
+  guildConfig = await client.guildConfigService.getConfig(input.guildId);
 
-  const payload = buildGuideCard(guide);
-  const attachments = buildPanelSyncAttachments([guide.bannerUrl], true);
+  const pingSetting = guide.layoutConfigJson?.pingTarget?.trim() ?? '';
+  let pingText: string | undefined;
+  let allowedMentions: MessageCreateOptions['allowedMentions'] | undefined;
+  if (pingSetting === 'everyone') {
+    pingText = '@everyone';
+    allowedMentions = { parse: ['everyone'] };
+  } else if (pingSetting === 'members' && guildConfig?.memberRoleId) {
+    pingText = `<@&${guildConfig.memberRoleId}>`;
+    allowedMentions = { roles: [guildConfig.memberRoleId] };
+  } else if (pingSetting === 'clients' && guildConfig?.clientRoleId) {
+    pingText = `<@&${guildConfig.clientRoleId}>`;
+    allowedMentions = { roles: [guildConfig.clientRoleId] };
+  } else if (/^\d{17,20}$/.test(pingSetting)) {
+    pingText = `<@&${pingSetting}>`;
+    allowedMentions = { roles: [pingSetting] };
+  }
+
+  const payload = buildGuideCard(guide, pingText);
+  const attachments = buildPanelSyncAttachments([guide.thumbnailUrl, guide.bannerUrl], true);
   const res = await client.panelService.syncDiscordPanel({
     guild,
     panelKey: `guide:${guide.slug}`,
     channelId: targetChannelId,
-    payload: attachments.files ? { ...payload, files: attachments.files } : payload,
+    payload: {
+      ...payload,
+      ...(allowedMentions ? { allowedMentions } : {}),
+      ...(attachments.files ? { files: attachments.files } : {}),
+    },
     fallbackFiles: attachments.fallbackFiles,
     clearAttachments: attachments.clearAttachments,
     metadata: { slug: guide.slug },
@@ -470,7 +515,10 @@ export async function postAnnouncementFromDashboard(
     title: string;
     message: string;
     tag?: string;
+    thumbnailUrl?: string | null;
     bannerUrl?: string | null;
+    footerText?: string | null;
+    buttons?: LinkDirectoryItem[];
     pingMode?: 'none' | 'members' | 'clients' | 'everyone';
     accentColor?: number;
     authorTag?: string;
@@ -508,14 +556,17 @@ export async function postAnnouncementFromDashboard(
     title: input.title,
     message: input.message,
     tag: input.tag || 'ANNOUNCEMENT',
+    thumbnailUrl: input.thumbnailUrl ?? null,
     imageUrl: input.bannerUrl ?? undefined,
+    footerText: input.footerText ?? null,
+    buttons: Array.isArray(input.buttons) ? input.buttons : [],
     accentColor: input.accentColor ?? guildConfig?.globalAccentColor ?? INDRA_COLORS.RED,
     pingText,
     authorTag: input.authorTag || 'SANU Dashboard',
   });
 
   const dbFiles = client.mediaService
-    ? await client.mediaService.resolveDiscordAttachments([input.bannerUrl])
+    ? await client.mediaService.resolveDiscordAttachments([input.thumbnailUrl, input.bannerUrl])
     : [];
 
   const sent = await ch.send({

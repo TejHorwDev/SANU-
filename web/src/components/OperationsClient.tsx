@@ -84,8 +84,21 @@ export default function OperationsClient({
   >;
   const [ticketPanel, setTicketPanel] = useState({
     title: String(rawTicketPanel.title ?? PANEL_DEFAULTS.ticket.title),
+    eyebrow: typeof rawTicketPanel.eyebrow === 'string' ? rawTicketPanel.eyebrow : '',
     description: String(rawTicketPanel.description ?? PANEL_DEFAULTS.ticket.description),
     footerText: String(rawTicketPanel.footerText ?? PANEL_DEFAULTS.ticket.footerText),
+    selectPlaceholder:
+      typeof rawTicketPanel.selectPlaceholder === 'string'
+        ? rawTicketPanel.selectPlaceholder
+        : '',
+    showCategorySelect:
+      typeof rawTicketPanel.showCategorySelect === 'boolean'
+        ? rawTicketPanel.showCategorySelect
+        : true,
+    showQuickButtons:
+      typeof rawTicketPanel.showQuickButtons === 'boolean'
+        ? rawTicketPanel.showQuickButtons
+        : true,
     thumbnailUrl: (rawTicketPanel.thumbnailUrl as string | null) ?? null,
     bannerUrl: (rawTicketPanel.bannerUrl as string | null) ?? null,
     accentHex:
@@ -115,6 +128,13 @@ export default function OperationsClient({
     title: String(rawReviewPanel.title ?? PANEL_DEFAULTS.review.title),
     description: String(rawReviewPanel.description ?? PANEL_DEFAULTS.review.description),
     footerText: String(rawReviewPanel.footerText ?? PANEL_DEFAULTS.review.footerText),
+    buttonLabel: typeof rawReviewPanel.buttonLabel === 'string' ? rawReviewPanel.buttonLabel : '',
+    viewButtonLabel:
+      typeof rawReviewPanel.viewButtonLabel === 'string' ? rawReviewPanel.viewButtonLabel : '',
+    showRatingBreakdown:
+      typeof rawReviewPanel.showRatingBreakdown === 'boolean'
+        ? rawReviewPanel.showRatingBreakdown
+        : true,
     thumbnailUrl: (rawReviewPanel.thumbnailUrl as string | null) ?? null,
     bannerUrl: (rawReviewPanel.bannerUrl as string | null) ?? null,
     accentHex:
@@ -1043,12 +1063,19 @@ export default function OperationsClient({
             <h3 className="text-sm font-semibold text-zinc-100">
               Support Ticket Launcher Card (#Ticket Panel)
             </h3>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <input
                 type="text"
                 value={ticketPanel.title}
                 onChange={(e) => setTicketPanel((p) => ({ ...p, title: e.target.value }))}
                 placeholder="Panel Title"
+                className="input-obsidian text-xs"
+              />
+              <input
+                type="text"
+                value={ticketPanel.eyebrow}
+                onChange={(e) => setTicketPanel((p) => ({ ...p, eyebrow: e.target.value }))}
+                placeholder="Header Subline (optional)"
                 className="input-obsidian text-xs"
               />
               <input
@@ -1065,6 +1092,41 @@ export default function OperationsClient({
               onChange={(e) => setTicketPanel((p) => ({ ...p, description: e.target.value }))}
               className="input-obsidian text-xs"
             />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-lg border border-white/8 bg-[#0e1015] p-3">
+              <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-300">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ticketPanel.showCategorySelect}
+                    onChange={(e) =>
+                      setTicketPanel((p) => ({ ...p, showCategorySelect: e.target.checked }))
+                    }
+                    className="h-3.5 w-3.5"
+                  />
+                  <span>Show Category Dropdown</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ticketPanel.showQuickButtons}
+                    onChange={(e) =>
+                      setTicketPanel((p) => ({ ...p, showQuickButtons: e.target.checked }))
+                    }
+                    className="h-3.5 w-3.5"
+                  />
+                  <span>Show Quick Category Buttons</span>
+                </label>
+              </div>
+              <input
+                type="text"
+                value={ticketPanel.selectPlaceholder}
+                onChange={(e) =>
+                  setTicketPanel((p) => ({ ...p, selectPlaceholder: e.target.value }))
+                }
+                placeholder="Dropdown Placeholder (default: Select ticket type...)"
+                className="input-obsidian py-1.5 text-xs"
+              />
+            </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <MediaPickerField
                 label="Ticket Card Thumbnail"
@@ -1301,6 +1363,35 @@ export default function OperationsClient({
               onChange={(e) => setReviewPanel((p) => ({ ...p, description: e.target.value }))}
               className="input-obsidian text-xs"
             />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 rounded-lg border border-white/8 bg-[#0e1015] p-3">
+              <input
+                type="text"
+                value={reviewPanel.buttonLabel}
+                onChange={(e) => setReviewPanel((p) => ({ ...p, buttonLabel: e.target.value }))}
+                placeholder="Review Button Label (Leave a Review)"
+                className="input-obsidian py-1.5 text-xs"
+              />
+              <input
+                type="text"
+                value={reviewPanel.viewButtonLabel}
+                onChange={(e) =>
+                  setReviewPanel((p) => ({ ...p, viewButtonLabel: e.target.value }))
+                }
+                placeholder="View Button Label (View Client Reviews)"
+                className="input-obsidian py-1.5 text-xs"
+              />
+              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={reviewPanel.showRatingBreakdown}
+                  onChange={(e) =>
+                    setReviewPanel((p) => ({ ...p, showRatingBreakdown: e.target.checked }))
+                  }
+                  className="h-3.5 w-3.5"
+                />
+                <span>Show 5★–1★ Breakdown Line</span>
+              </label>
+            </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <MediaPickerField
                 label="Review Panel Thumbnail"

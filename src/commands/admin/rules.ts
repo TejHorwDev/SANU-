@@ -33,14 +33,19 @@ async function loadRulesConfig(client: BotClient, guildId: string): Promise<Rule
       typeof raw?.subtitle === 'string' && raw.subtitle.trim()
         ? raw.subtitle
         : DEFAULT_RULES_CONFIG.subtitle,
+    eyebrow: typeof raw?.eyebrow === 'string' ? raw.eyebrow : null,
+    sectionHeading: typeof raw?.sectionHeading === 'string' ? raw.sectionHeading : null,
     rulesText:
       typeof raw?.rulesText === 'string' && raw.rulesText.trim()
         ? raw.rulesText
         : DEFAULT_RULES_CONFIG.rulesText,
+    footerText: typeof raw?.footerText === 'string' ? raw.footerText : null,
     thumbnailUrl: raw?.thumbnailUrl ?? DEFAULT_RULES_CONFIG.thumbnailUrl,
     bannerUrl: raw?.bannerUrl ?? DEFAULT_RULES_CONFIG.bannerUrl,
     accentColor:
       typeof raw?.accentColor === 'number' ? raw.accentColor : DEFAULT_RULES_CONFIG.accentColor,
+    pingMode: raw?.pingMode ?? 'none',
+    buttons: Array.isArray(raw?.buttons) ? raw.buttons : [],
   };
 }
 

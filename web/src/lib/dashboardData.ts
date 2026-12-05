@@ -170,24 +170,55 @@ export async function fetchDashboardState(guildId: string) {
     updatedAt: new Date(row.updated_at).toISOString(),
   }));
 
-  const guides = guidesRes.rows.map((row) => ({
-    id: Number(row.id),
-    slug: String(row.slug),
-    title: String(row.title),
-    subtitle: (row.subtitle as string | null) ?? null,
-    sections: Array.isArray(row.sections_json)
-      ? (row.sections_json as Array<{ heading: string; body: string }>)
-      : [],
-    faqItems: Array.isArray(row.faq_items_json)
-      ? (row.faq_items_json as Array<{ id: string; label: string; answer: string }>)
-      : [],
-    bannerUrl: (row.banner_url as string | null) ?? null,
-    accentColor: Number(row.accent_color ?? globalAccentColor),
-    accentHex: intToHexColor(Number(row.accent_color ?? globalAccentColor)),
-    channelId: (row.channel_id as string | null) ?? null,
-    messageId: (row.message_id as string | null) ?? null,
-    updatedAt: new Date(row.updated_at).toISOString(),
-  }));
+  const guides = guidesRes.rows.map((row) => {
+    const rawLayout = (row.layout_config_json ?? {}) as Record<string, unknown>;
+    return {
+      id: Number(row.id),
+      slug: String(row.slug),
+      title: String(row.title),
+      subtitle: (row.subtitle as string | null) ?? null,
+      eyebrow: (row.eyebrow as string | null) ?? null,
+      footerText: (row.footer_text as string | null) ?? null,
+      sections: Array.isArray(row.sections_json)
+        ? (row.sections_json as Array<{
+            heading: string;
+            body: string;
+            linkLabel?: string | null;
+            linkUrl?: string | null;
+            linkEmoji?: string | null;
+          }>)
+        : [],
+      buttons: Array.isArray(row.buttons_json)
+        ? (row.buttons_json as Array<{
+            id: string;
+            label: string;
+            url: string;
+            emoji?: string | null;
+            note?: string | null;
+          }>)
+        : [],
+      faqItems: Array.isArray(row.faq_items_json)
+        ? (row.faq_items_json as Array<{ id: string; label: string; answer: string }>)
+        : [],
+      layoutConfig: {
+        showHeader: typeof rawLayout.showHeader === 'boolean' ? rawLayout.showHeader : true,
+        showFooter: typeof rawLayout.showFooter === 'boolean' ? rawLayout.showFooter : true,
+        showFaq: typeof rawLayout.showFaq === 'boolean' ? rawLayout.showFaq : true,
+        showDownloadList:
+          typeof rawLayout.showDownloadList === 'boolean' ? rawLayout.showDownloadList : true,
+        faqPlaceholder:
+          typeof rawLayout.faqPlaceholder === 'string' ? rawLayout.faqPlaceholder : '',
+        pingTarget: typeof rawLayout.pingTarget === 'string' ? rawLayout.pingTarget : '',
+      },
+      thumbnailUrl: (row.thumbnail_url as string | null) ?? null,
+      bannerUrl: (row.banner_url as string | null) ?? null,
+      accentColor: Number(row.accent_color ?? globalAccentColor),
+      accentHex: intToHexColor(Number(row.accent_color ?? globalAccentColor)),
+      channelId: (row.channel_id as string | null) ?? null,
+      messageId: (row.message_id as string | null) ?? null,
+      updatedAt: new Date(row.updated_at).toISOString(),
+    };
+  });
 
   const tickets = ticketsRes.rows.map((row) => ({
     id: Number(row.id),

@@ -14,6 +14,9 @@ export interface ReviewPanelConfig {
   title: string;
   description: string;
   footerText: string;
+  buttonLabel?: string | null;
+  viewButtonLabel?: string | null;
+  showRatingBreakdown?: boolean;
   thumbnailUrl?: string | null;
   bannerUrl?: string | null;
   accentColor?: number;
@@ -24,6 +27,9 @@ export const DEFAULT_REVIEW_PANEL_CONFIG: ReviewPanelConfig = {
   description:
     'Enjoying our products or support? Click **Leave a Review** below, pick what you purchased, choose 1–5 stars, and share your feedback!',
   footerText: 'INDRA BOT SYSTEM • Submitted reviews appear live in Client Reviews',
+  buttonLabel: 'Leave a Review',
+  viewButtonLabel: 'View Client Reviews',
+  showRatingBreakdown: true,
   thumbnailUrl: null,
   bannerUrl: null,
   accentColor: INDRA_COLORS.GOLD,
@@ -176,14 +182,14 @@ export function buildReviewPanelCard(
       ? `**Live Rating Breakdown:** 5★ (${summary.counts[5]}) • 4★ (${summary.counts[4]}) • 3★ (${summary.counts[3]}) • 2★ (${summary.counts[2]}) • 1★ (${summary.counts[1]})`
       : '_No reviews submitted yet — be the first to leave a review!_';
 
-  const bodyText = [
+  const bodyParts = [
     `> ${truncateText(config.description, 800).replace(/\n/g, '\n> ')}`,
     destNote,
-    '',
-    breakdownLine,
-  ]
-    .filter((l): l is string => l !== null)
-    .join('\n');
+  ];
+  if (config.showRatingBreakdown !== false) {
+    bodyParts.push('', breakdownLine);
+  }
+  const bodyText = bodyParts.filter((l): l is string => l !== null).join('\n');
 
   const mainBlocks: CardBlock[] = [];
   if (isMediaUrlAllowed(config.thumbnailUrl)) {
@@ -199,7 +205,7 @@ export function buildReviewPanelCard(
 
   const buttons: CardButtonSpec[] = [
     {
-      label: 'Leave a Review',
+      label: truncateText(config.buttonLabel?.trim() || 'Leave a Review', 80),
       emoji: '⭐',
       style: 'primary',
       customId: 'review:open:modal',
@@ -207,7 +213,7 @@ export function buildReviewPanelCard(
   ];
   if (options?.guildId && options?.reviewOutputChannelId) {
     buttons.push({
-      label: 'View Client Reviews',
+      label: truncateText(config.viewButtonLabel?.trim() || 'View Client Reviews', 80),
       emoji: '💬',
       style: 'link',
       url: `https://discord.com/channels/${options.guildId}/${options.reviewOutputChannelId}`,

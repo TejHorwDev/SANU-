@@ -92,8 +92,13 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     slug TEXT NOT NULL,
     title TEXT NOT NULL,
     subtitle TEXT,
+    eyebrow TEXT,
+    footer_text TEXT,
     sections_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    buttons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     faq_items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    layout_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    thumbnail_url TEXT,
     banner_url TEXT,
     accent_color INTEGER NOT NULL DEFAULT 15680580,
     channel_id TEXT,
@@ -102,6 +107,11 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
   );`,
   `CREATE UNIQUE INDEX IF NOT EXISTS guides_guild_slug_idx
     ON guides (guild_id, slug);`,
+  `ALTER TABLE guides ADD COLUMN IF NOT EXISTS eyebrow TEXT;`,
+  `ALTER TABLE guides ADD COLUMN IF NOT EXISTS footer_text TEXT;`,
+  `ALTER TABLE guides ADD COLUMN IF NOT EXISTS buttons_json JSONB NOT NULL DEFAULT '[]'::jsonb;`,
+  `ALTER TABLE guides ADD COLUMN IF NOT EXISTS layout_config_json JSONB NOT NULL DEFAULT '{}'::jsonb;`,
+  `ALTER TABLE guides ADD COLUMN IF NOT EXISTS thumbnail_url TEXT;`,
 
   `CREATE TABLE IF NOT EXISTS tickets (
     id SERIAL PRIMARY KEY,

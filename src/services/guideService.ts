@@ -2,7 +2,9 @@ import { and, eq } from 'drizzle-orm';
 import type { BotDatabase } from '../db/client.js';
 import {
   guides,
+  type GuideButtonItem,
   type GuideFaqItem,
+  type GuideLayoutConfig,
   type GuideSectionItem,
 } from '../db/schema.js';
 import { TtlCache } from '../utils/cache.js';
@@ -164,8 +166,13 @@ export class GuideService {
       slug: string;
       title: string;
       subtitle?: string | null;
+      eyebrow?: string | null;
+      footerText?: string | null;
       sections?: GuideSectionItem[];
+      buttons?: GuideButtonItem[];
       faqItems?: GuideFaqItem[];
+      layoutConfig?: GuideLayoutConfig;
+      thumbnailUrl?: string | null;
       bannerUrl?: string | null;
       accentColor?: number;
       channelId?: string | null;
@@ -186,9 +193,19 @@ export class GuideService {
         guildId,
         slug,
         title: input.title,
-        subtitle: input.subtitle ?? existing?.subtitle ?? null,
+        subtitle: input.subtitle !== undefined ? input.subtitle : (existing?.subtitle ?? null),
+        eyebrow: input.eyebrow !== undefined ? input.eyebrow : (existing?.eyebrow ?? null),
+        footerText:
+          input.footerText !== undefined ? input.footerText : (existing?.footerText ?? null),
         sectionsJson: input.sections ?? existing?.sectionsJson ?? [],
+        buttonsJson: input.buttons ?? existing?.buttonsJson ?? [],
         faqItemsJson: input.faqItems ?? existing?.faqItemsJson ?? [],
+        layoutConfigJson:
+          input.layoutConfig !== undefined
+            ? input.layoutConfig
+            : (existing?.layoutConfigJson ?? {}),
+        thumbnailUrl:
+          input.thumbnailUrl !== undefined ? input.thumbnailUrl : (existing?.thumbnailUrl ?? null),
         bannerUrl: input.bannerUrl !== undefined ? input.bannerUrl : (existing?.bannerUrl ?? null),
         accentColor: input.accentColor ?? existing?.accentColor ?? INDRA_COLORS.RED,
         channelId: input.channelId !== undefined ? input.channelId : (existing?.channelId ?? null),
@@ -200,8 +217,20 @@ export class GuideService {
         set: {
           title: input.title,
           subtitle: input.subtitle !== undefined ? input.subtitle : (existing?.subtitle ?? null),
+          eyebrow: input.eyebrow !== undefined ? input.eyebrow : (existing?.eyebrow ?? null),
+          footerText:
+            input.footerText !== undefined ? input.footerText : (existing?.footerText ?? null),
           sectionsJson: input.sections ?? existing?.sectionsJson ?? [],
+          buttonsJson: input.buttons ?? existing?.buttonsJson ?? [],
           faqItemsJson: input.faqItems ?? existing?.faqItemsJson ?? [],
+          layoutConfigJson:
+            input.layoutConfig !== undefined
+              ? input.layoutConfig
+              : (existing?.layoutConfigJson ?? {}),
+          thumbnailUrl:
+            input.thumbnailUrl !== undefined
+              ? input.thumbnailUrl
+              : (existing?.thumbnailUrl ?? null),
           bannerUrl: input.bannerUrl !== undefined ? input.bannerUrl : (existing?.bannerUrl ?? null),
           accentColor: input.accentColor ?? existing?.accentColor ?? INDRA_COLORS.RED,
           channelId: input.channelId !== undefined ? input.channelId : (existing?.channelId ?? null),

@@ -234,7 +234,10 @@ export function startBotControlServer(
               title: String(body.title ?? ''),
               message: String(body.message ?? ''),
               tag: typeof body.tag === 'string' ? body.tag : undefined,
+              thumbnailUrl: typeof body.thumbnailUrl === 'string' ? body.thumbnailUrl : null,
               bannerUrl: typeof body.bannerUrl === 'string' ? body.bannerUrl : null,
+              footerText: typeof body.footerText === 'string' ? body.footerText : null,
+              buttons: Array.isArray(body.buttons) ? (body.buttons as never) : [],
               pingMode:
                 body.pingMode === 'members' ||
                 body.pingMode === 'clients' ||

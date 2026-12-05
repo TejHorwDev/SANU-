@@ -1,5 +1,6 @@
 import type { GuideFaqItem, GuildConfigRow } from '../db/schema.js';
 import type { GuideRow } from '../services/guideService.js';
+import { parseDbMediaUri } from '../services/mediaService.js';
 import {
   buildComponentsV2Message,
   INDRA_COLORS,
@@ -8,6 +9,47 @@ import {
   type ComponentsV2Payload,
 } from './cardBuilder.js';
 import { isValidHttpUrl, truncateText } from './validation.js';
+
+function sanitizeCardEmoji(raw: string | null | undefined, fallback: string): string | undefined {
+  if (raw === undefined || raw === null) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^<a?:[a-zA-Z0-9_]{1,32}:\d{17,20}>$/.test(trimmed) || /^\d{17,20}$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/\p{Extended_Pictographic}/u.test(trimmed)) {
+    return trimmed.slice(0, 12);
+  }
+  return fallback;
+}
+
+function buildResourceButtonSpec(input: {
+  label: string;
+  url: string;
+  emoji?: string | null;
+  vaultCustomId: string;
+  defaultEmoji?: string;
+}): CardButtonSpec | null {
+  const url = input.url?.trim();
+  if (!url) return null;
+  if (parseDbMediaUri(url)) {
+    return {
+      label: truncateText(input.label.trim() || 'Download File', 80),
+      style: 'success',
+      emoji: sanitizeCardEmoji(input.emoji ?? null, input.defaultEmoji ?? '📦'),
+      customId: input.vaultCustomId,
+    };
+  }
+  if (isValidHttpUrl(url)) {
+    return {
+      label: truncateText(input.label.trim() || 'Download', 80),
+      style: 'link',
+      emoji: sanitizeCardEmoji(input.emoji ?? null, input.defaultEmoji ?? '⬇️'),
+      url,
+    };
+  }
+  return null;
+}
 
 export type AccentTheme = 'red' | 'gold' | 'green' | 'cyan' | 'blurple';
 
@@ -30,18 +72,31 @@ export const ACCENT_CHOICES = [
 export interface WelcomePanelConfig {
   title: string;
   subtitle: string;
+  eyebrow?: string | null;
+  greetingHeading?: string | null;
+  pingText?: string | null;
+  footerText?: string | null;
+  thumbnailUrl?: string | null;
   bannerUrl?: string | null;
   accentColor?: number;
   pingUser: boolean;
+  showQuickStart?: boolean;
+  quickStartTitle?: string | null;
+  customButtons?: LinkDirectoryItem[];
 }
 
 export interface RulesPanelConfig {
   title: string;
   subtitle?: string;
+  eyebrow?: string | null;
+  sectionHeading?: string | null;
   rulesText: string;
+  footerText?: string | null;
   thumbnailUrl?: string | null;
   bannerUrl?: string | null;
   accentColor?: number;
+  pingMode?: 'none' | 'members' | 'clients' | 'everyone';
+  buttons?: LinkDirectoryItem[];
 }
 
 export interface LinkDirectoryItem {
@@ -54,7 +109,9 @@ export interface LinkDirectoryItem {
 
 export interface LinksPanelConfig {
   title: string;
+  eyebrow?: string | null;
   description: string;
+  footerText?: string | null;
   pingMembers: boolean;
   thumbnailUrl?: string | null;
   bannerUrl?: string | null;
@@ -207,13 +264,17 @@ export function buildWelcomeCard(input: {
   }
 
   const joinedUnix = Math.floor((joinedAtMs ?? Date.now()) / 1000);
+  const resolvedEyebrow = welcomeConfig.eyebrow?.trim()
+    ? applyWelcomePlaceholders(welcomeConfig.eyebrow.trim(), templateVars)
+    : `${guildName} • Member #${memberCount} • Joined <t:${joinedUnix}:R>`;
+
   containers.push({
     blocks: [
       {
         type: 'text',
         content: [
           `✦ **${truncateText(resolvedTitle, 120)}** ✦`,
-          `-# ${guildName} • Member #${memberCount} • Joined <t:${joinedUnix}:R>`,
+          `-# ${truncateText(resolvedEyebrow, 200)}`,
         ].join('\n'),
       },
     ],
@@ -223,16 +284,25 @@ export function buildWelcomeCard(input: {
   const accountLine = accountCreatedAtMs
     ? `\n-# Account Created <t:${Math.floor(accountCreatedAtMs / 1000)}:R>`
     : '';
+  const greetingHeading = welcomeConfig.greetingHeading?.trim()
+    ? applyWelcomePlaceholders(welcomeConfig.greetingHeading.trim(), templateVars)
+    : `👋 Welcome, <@${userId}>!`;
   const greetingText = [
-    `### 👋 Welcome, <@${userId}>!`,
+    `### ${truncateText(greetingHeading, 150)}`,
     `> ${truncateText(resolvedSubtitle, 1000).replace(/\n/g, '\n> ')}${accountLine}`,
   ].join('\n');
 
-  if (isValidHttpUrl(avatarUrl)) {
+  const resolvedThumb = isMediaUrlAllowed(welcomeConfig.thumbnailUrl)
+    ? welcomeConfig.thumbnailUrl
+    : isValidHttpUrl(avatarUrl)
+      ? avatarUrl
+      : null;
+
+  if (resolvedThumb) {
     mainBlocks.push({
       type: 'section',
       texts: [greetingText],
-      thumbnailUrl: avatarUrl,
+      thumbnailUrl: resolvedThumb,
       thumbnailDescription: `${input.username}'s avatar`,
     });
   } else {
@@ -242,61 +312,79 @@ export function buildWelcomeCard(input: {
   const jumpLines: string[] = [];
   const jumpButtons: CardButtonSpec[] = [];
 
-  if (guildConfig?.rulesChannelId) {
-    jumpLines.push(`📜 **Rules** — Read community guidelines in <#${guildConfig.rulesChannelId}>`);
-    jumpButtons.push({
-      label: 'Rules',
-      style: 'link',
-      emoji: '📜',
-      url: `https://discord.com/channels/${guildId}/${guildConfig.rulesChannelId}`,
-    });
+  if (welcomeConfig.showQuickStart !== false) {
+    if (guildConfig?.rulesChannelId) {
+      jumpLines.push(`📜 **Rules** — Read community guidelines in <#${guildConfig.rulesChannelId}>`);
+      jumpButtons.push({
+        label: 'Rules',
+        style: 'link',
+        emoji: '📜',
+        url: `https://discord.com/channels/${guildId}/${guildConfig.rulesChannelId}`,
+      });
+    }
+
+    const primaryShopChannelId = resolvePrimaryShopChannelId(guildConfig?.shopChannels);
+    if (primaryShopChannelId) {
+      jumpLines.push(`🛒 **Shop** — Browse products & features in <#${primaryShopChannelId}>`);
+      jumpButtons.push({
+        label: 'Shop',
+        style: 'link',
+        emoji: '🛒',
+        url: `https://discord.com/channels/${guildId}/${primaryShopChannelId}`,
+      });
+    }
+
+    const reqChannelId = guildConfig?.guideChannels['requirements'];
+    if (reqChannelId) {
+      jumpLines.push(`🛠️ **Guides** — Check setup & fixes in <#${reqChannelId}>`);
+    }
+
+    if (guildConfig?.ticketChannelId) {
+      jumpLines.push(`🎟️ **Support** — Need help or want to buy? Visit <#${guildConfig.ticketChannelId}>`);
+      jumpButtons.push({
+        label: 'Support Ticket',
+        style: 'link',
+        emoji: '🎟️',
+        url: `https://discord.com/channels/${guildId}/${guildConfig.ticketChannelId}`,
+      });
+    }
   }
 
-  const primaryShopChannelId = resolvePrimaryShopChannelId(guildConfig?.shopChannels);
-  if (primaryShopChannelId) {
-    jumpLines.push(`🛒 **Shop** — Browse products & features in <#${primaryShopChannelId}>`);
-    jumpButtons.push({
-      label: 'Shop',
+  const customButtons: CardButtonSpec[] = (welcomeConfig.customButtons ?? [])
+    .filter((b) => isValidHttpUrl(b.url))
+    .slice(0, 5)
+    .map((b) => ({
+      label: truncateText(b.label.trim() || 'Open', 80),
       style: 'link',
-      emoji: '🛒',
-      url: `https://discord.com/channels/${guildId}/${primaryShopChannelId}`,
-    });
-  }
-
-  const reqChannelId = guildConfig?.guideChannels['requirements'];
-  if (reqChannelId) {
-    jumpLines.push(`🛠️ **Guides** — Check setup & fixes in <#${reqChannelId}>`);
-  }
-
-  if (guildConfig?.ticketChannelId) {
-    jumpLines.push(`🎟️ **Support** — Need help or want to buy? Visit <#${guildConfig.ticketChannelId}>`);
-    jumpButtons.push({
-      label: 'Support Ticket',
-      style: 'link',
-      emoji: '🎟️',
-      url: `https://discord.com/channels/${guildId}/${guildConfig.ticketChannelId}`,
-    });
-  }
+      url: b.url.trim(),
+      emoji: sanitizeCardEmoji(b.emoji ?? null, '🔗'),
+    }));
 
   if (jumpLines.length > 0) {
+    const qsTitle = welcomeConfig.quickStartTitle?.trim() || 'Quick Start';
     mainBlocks.push({ type: 'divider' });
     mainBlocks.push({
       type: 'text',
-      content: `### Quick Start\n${jumpLines.join('\n')}`,
+      content: `### ${truncateText(qsTitle, 80)}\n${jumpLines.join('\n')}`,
     });
   }
 
-  if (jumpButtons.length > 0) {
+  const allWelcomeButtons = [...customButtons, ...jumpButtons].slice(0, 5);
+  if (allWelcomeButtons.length > 0) {
     mainBlocks.push({
       type: 'buttons',
-      buttons: jumpButtons.slice(0, 5),
+      buttons: allWelcomeButtons,
     });
   }
+
+  const footerLine = welcomeConfig.footerText?.trim()
+    ? applyWelcomePlaceholders(welcomeConfig.footerText.trim(), templateVars)
+    : 'INDRA BOT SYSTEM • Community & Storefront';
 
   mainBlocks.push({ type: 'divider' });
   mainBlocks.push({
     type: 'text',
-    content: '-# INDRA BOT SYSTEM • Community & Storefront',
+    content: `-# ${truncateText(footerLine, 160)}`,
   });
 
   containers.push({
@@ -304,8 +392,14 @@ export function buildWelcomeCard(input: {
     blocks: mainBlocks,
   });
 
+  const pingLine = welcomeConfig.pingUser
+    ? welcomeConfig.pingText?.trim()
+      ? applyWelcomePlaceholders(welcomeConfig.pingText.trim(), templateVars)
+      : `👋 Welcome <@${userId}>!`
+    : undefined;
+
   return buildComponentsV2Message({
-    pingText: welcomeConfig.pingUser ? `👋 Welcome <@${userId}>!` : undefined,
+    pingText: pingLine,
     containers,
   });
 }
@@ -313,13 +407,21 @@ export function buildWelcomeCard(input: {
 /**
  * Build the upgraded stacked Components V2 #RULES card (pure rules, no verify button).
  */
-export function buildRulesCard(config: RulesPanelConfig, updatedAt = new Date()): ComponentsV2Payload {
+export function buildRulesCard(
+  config: RulesPanelConfig,
+  updatedAt = new Date(),
+  pingText?: string,
+): ComponentsV2Payload {
   const accent = config.accentColor ?? INDRA_COLORS.RED;
   const dateStr = updatedAt.toLocaleDateString('en-GB', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   });
+
+  const subtitleLine = config.eyebrow?.trim()
+    ? config.eyebrow.trim()
+    : `${truncateText(config.subtitle ?? DEFAULT_RULES_CONFIG.subtitle!, 180)} • Updated ${dateStr}`;
 
   const containers: Array<{ accentColor?: number; blocks: CardBlock[] }> = [
     {
@@ -328,7 +430,7 @@ export function buildRulesCard(config: RulesPanelConfig, updatedAt = new Date())
           type: 'text',
           content: [
             `✦ **📜 ${truncateText(config.title, 140)}** ✦`,
-            `-# ${truncateText(config.subtitle ?? DEFAULT_RULES_CONFIG.subtitle!, 180)} • Updated ${dateStr}`,
+            `-# ${truncateText(subtitleLine, 220)}`,
           ].join('\n'),
         },
       ],
@@ -337,19 +439,35 @@ export function buildRulesCard(config: RulesPanelConfig, updatedAt = new Date())
 
   const blocks: CardBlock[] = [];
   const formattedRules = truncateText(config.rulesText, 3200);
+  const secHeading = config.sectionHeading?.trim() || 'Community Guidelines';
 
   if (isMediaUrlAllowed(config.thumbnailUrl)) {
     blocks.push({
       type: 'section',
-      texts: [`### Community Guidelines\n${formattedRules}`],
+      texts: [`### ${truncateText(secHeading, 100)}\n${formattedRules}`],
       thumbnailUrl: config.thumbnailUrl,
       thumbnailDescription: 'Server Rules',
     });
   } else {
     blocks.push({
       type: 'text',
-      content: `### Community Guidelines\n${formattedRules}`,
+      content: `### ${truncateText(secHeading, 100)}\n${formattedRules}`,
     });
+  }
+
+  const ruleButtons: CardButtonSpec[] = (config.buttons ?? [])
+    .filter((b) => isValidHttpUrl(b.url))
+    .slice(0, 5)
+    .map((b) => ({
+      label: truncateText(b.label.trim() || 'Open', 80),
+      style: 'link',
+      url: b.url.trim(),
+      emoji: sanitizeCardEmoji(b.emoji ?? null, '🔗'),
+    }));
+
+  if (ruleButtons.length > 0) {
+    blocks.push({ type: 'divider' });
+    blocks.push({ type: 'buttons', buttons: ruleButtons });
   }
 
   if (isMediaUrlAllowed(config.bannerUrl)) {
@@ -360,10 +478,11 @@ export function buildRulesCard(config: RulesPanelConfig, updatedAt = new Date())
     });
   }
 
+  const footerText = config.footerText?.trim() || `Last updated: ${dateStr} • INDRA BOT SYSTEM`;
   blocks.push({ type: 'divider' });
   blocks.push({
     type: 'text',
-    content: `-# Last updated: ${dateStr} • INDRA BOT SYSTEM`,
+    content: `-# ${truncateText(footerText, 160)}`,
   });
 
   containers.push({
@@ -371,7 +490,7 @@ export function buildRulesCard(config: RulesPanelConfig, updatedAt = new Date())
     blocks,
   });
 
-  return buildComponentsV2Message({ containers });
+  return buildComponentsV2Message({ pingText, containers });
 }
 
 /**
@@ -397,13 +516,16 @@ export function buildLinksCard(
     });
   }
 
+  const eyebrow =
+    config.eyebrow?.trim() || `Verified Portals • Updated ${updatedAt.toLocaleDateString('en-GB')}`;
+
   containers.push({
     blocks: [
       {
         type: 'text',
         content: [
           `✦ **🔗 ${truncateText(config.title, 140)}** ✦`,
-          `-# Verified Portals • Updated ${updatedAt.toLocaleDateString('en-GB')}`,
+          `-# ${truncateText(eyebrow, 200)}`,
         ].join('\n'),
       },
     ],
@@ -434,18 +556,23 @@ export function buildLinksCard(
     blocks.push({ type: 'text', content: bodyText });
   }
 
+  const footerText =
+    config.footerText?.trim() || 'INDRA BOT SYSTEM • Official Links & Directory';
   blocks.push({ type: 'divider' });
   blocks.push({
     type: 'text',
-    content: `-# INDRA BOT SYSTEM • Official Links & Directory`,
+    content: `-# ${truncateText(footerText, 160)}`,
   });
 
-  const urlButtons: CardButtonSpec[] = config.items.slice(0, 10).map((item) => ({
-    label: truncateText(item.label, 80),
-    style: 'link',
-    url: item.url,
-    emoji: item.emoji ?? '🌐',
-  }));
+  const urlButtons: CardButtonSpec[] = config.items
+    .filter((item) => isValidHttpUrl(item.url))
+    .slice(0, 15)
+    .map((item) => ({
+      label: truncateText(item.label, 80),
+      style: 'link',
+      url: item.url,
+      emoji: sanitizeCardEmoji(item.emoji ?? null, '🌐'),
+    }));
 
   for (const row of chunkButtons(urlButtons, 5)) {
     blocks.push({ type: 'buttons', buttons: row });
@@ -465,7 +592,7 @@ export function buildLinksCard(
 }
 
 /**
- * Build a stacked Components V2 announcement card for #ANNOUNCEMENT (supports GIFs/videos/images).
+ * Build a stacked Components V2 announcement card for #ANNOUNCEMENT (supports GIFs/videos/images, thumbnails, link buttons).
  */
 export function buildAnnouncementCard(input: {
   title: string;
@@ -473,6 +600,9 @@ export function buildAnnouncementCard(input: {
   tag?: string;
   pingText?: string;
   imageUrl?: string;
+  thumbnailUrl?: string | null;
+  footerText?: string | null;
+  buttons?: LinkDirectoryItem[];
   accentColor?: number;
   authorTag: string;
 }): ComponentsV2Payload {
@@ -503,17 +633,49 @@ export function buildAnnouncementCard(input: {
   }
 
   const nowUnix = Math.floor(Date.now() / 1000);
-  const mainBlocks: CardBlock[] = [
-    {
+  const bodyContent = `## 🔔 ${truncateText(input.title, 180)}\n> ${truncateText(input.message, 3200).replace(/\n/g, '\n> ')}`;
+
+  const mainBlocks: CardBlock[] = [];
+  if (isMediaUrlAllowed(input.thumbnailUrl)) {
+    mainBlocks.push({
+      type: 'section',
+      texts: [bodyContent],
+      thumbnailUrl: input.thumbnailUrl,
+      thumbnailDescription: truncateText(input.title, 120),
+    });
+  } else {
+    mainBlocks.push({
       type: 'text',
-      content: `## 🔔 ${truncateText(input.title, 180)}\n> ${truncateText(input.message, 3200).replace(/\n/g, '\n> ')}`,
-    },
-    { type: 'divider' },
-    {
-      type: 'text',
-      content: `-# Posted by ${input.authorTag} • <t:${nowUnix}:R> • INDRA BOT SYSTEM`,
-    },
-  ];
+      content: bodyContent,
+    });
+  }
+
+  const linkButtons: CardButtonSpec[] = (input.buttons ?? [])
+    .filter((b) => isValidHttpUrl(b.url))
+    .slice(0, 10)
+    .map((b) => ({
+      label: truncateText(b.label.trim() || 'Open Link', 80),
+      style: 'link',
+      url: b.url.trim(),
+      emoji: sanitizeCardEmoji(b.emoji ?? null, '🔗'),
+    }));
+
+  if (linkButtons.length > 0) {
+    mainBlocks.push({ type: 'divider' });
+    for (const row of chunkButtons(linkButtons, 5)) {
+      mainBlocks.push({ type: 'buttons', buttons: row });
+    }
+  }
+
+  const footerText =
+    input.footerText?.trim() ||
+    `Posted by ${input.authorTag} • <t:${nowUnix}:R> • INDRA BOT SYSTEM`;
+
+  mainBlocks.push({ type: 'divider' });
+  mainBlocks.push({
+    type: 'text',
+    content: `-# ${truncateText(footerText, 180)}`,
+  });
 
   containers.push({
     accentColor: accent,
@@ -526,11 +688,50 @@ export function buildAnnouncementCard(input: {
   });
 }
 
+function estimateContainerComponents(blocks: readonly CardBlock[]): number {
+  let count = 1; // Container itself
+  for (const b of blocks) {
+    if (b.type === 'text' || b.type === 'divider') count += 1;
+    else if (b.type === 'section') count += 1 + b.texts.length + 1;
+    else if (b.type === 'gallery') count += 1 + b.items.length;
+    else if (b.type === 'file') count += 1;
+    else if (b.type === 'select') count += 2;
+    else if (b.type === 'buttons') count += 1 + b.buttons.length;
+  }
+  return count;
+}
+
+function trimBlocksWithinComponentBudget(
+  prefixContainers: ReadonlyArray<{ blocks: readonly CardBlock[] }>,
+  detailBlocks: CardBlock[],
+  hasPingText: boolean,
+): CardBlock[] {
+  const prefixCount =
+    (hasPingText ? 1 : 0) +
+    prefixContainers.reduce((acc, c) => acc + estimateContainerComponents(c.blocks), 0);
+
+  let working = [...detailBlocks];
+  while (prefixCount + estimateContainerComponents(working) > 39) {
+    const divIdx = working.findIndex((b) => b.type === 'divider');
+    if (divIdx >= 0) {
+      working.splice(divIdx, 1);
+      continue;
+    }
+    break;
+  }
+  return working;
+}
+
 /**
- * Build a stacked Components V2 guide card for #STUFFS channels, including interactive FAQ dropdown.
+ * Build a stacked Components V2 guide/downloads card for #STUFFS channels (#FREE-FIRE, #EMULATOR, #REQUIREMENTS, etc.),
+ * supporting per-section download buttons, bottom link/vault button rows, thumbnails, custom footers, and interactive FAQs.
  */
-export function buildGuideCard(guide: GuideRow): ComponentsV2Payload {
+export function buildGuideCard(
+  guide: GuideRow,
+  pingText?: string,
+): ComponentsV2Payload {
   const accent = guide.accentColor ?? INDRA_COLORS.RED;
+  const layout = guide.layoutConfigJson ?? {};
   const containers: Array<{ accentColor?: number; blocks: CardBlock[] }> = [];
 
   if (isMediaUrlAllowed(guide.bannerUrl)) {
@@ -545,16 +746,33 @@ export function buildGuideCard(guide: GuideRow): ComponentsV2Payload {
     });
   }
 
-  containers.push({
-    blocks: [
-      {
-        type: 'text',
-        content: `✦ **${truncateText(guide.title, 150)}** ✦${
-          guide.subtitle ? `\n-# ${truncateText(guide.subtitle, 200)}` : ''
-        }`,
-      },
-    ],
-  });
+  if (layout.showHeader !== false) {
+    const headerLines: string[] = [];
+    if (guide.eyebrow && guide.eyebrow.trim()) {
+      headerLines.push(`-# **${truncateText(guide.eyebrow.trim(), 120)}**`);
+    }
+    headerLines.push(`✦ **${truncateText(guide.title, 150)}** ✦`);
+    if (guide.subtitle && guide.subtitle.trim()) {
+      headerLines.push(`-# ${truncateText(guide.subtitle.trim(), 220)}`);
+    }
+
+    if (isMediaUrlAllowed(guide.thumbnailUrl)) {
+      containers.push({
+        blocks: [
+          {
+            type: 'section',
+            texts: [headerLines.join('\n')],
+            thumbnailUrl: guide.thumbnailUrl,
+            thumbnailDescription: truncateText(guide.title, 120),
+          },
+        ],
+      });
+    } else {
+      containers.push({
+        blocks: [{ type: 'text', content: headerLines.join('\n') }],
+      });
+    }
+  }
 
   const detailBlocks: CardBlock[] = [];
 
@@ -563,29 +781,84 @@ export function buildGuideCard(guide: GuideRow): ComponentsV2Payload {
       if (index > 0) {
         detailBlocks.push({ type: 'divider' });
       }
-      detailBlocks.push({
-        type: 'text',
-        content: `### ${truncateText(section.heading, 120)}\n> ${truncateText(section.body, 1200).replace(/\n/g, '\n> ')}`,
-      });
+      const textBody = `### ${truncateText(section.heading, 120)}\n> ${truncateText(section.body, 1200).replace(/\n/g, '\n> ')}`;
+      const secButton = section.linkUrl
+        ? buildResourceButtonSpec({
+            label: section.linkLabel?.trim() || 'Download',
+            url: section.linkUrl,
+            emoji: section.linkEmoji ?? null,
+            vaultCustomId: `guide:dl:${guide.slug}:sec:${index}`,
+          })
+        : null;
+
+      if (secButton) {
+        detailBlocks.push({
+          type: 'section',
+          texts: [textBody],
+          button: secButton,
+        });
+      } else {
+        detailBlocks.push({
+          type: 'text',
+          content: textBody,
+        });
+      }
     });
-  } else {
+  } else if (guide.buttonsJson.length === 0) {
     detailBlocks.push({
       type: 'text',
-      content: '_No sections configured yet. Use `/guide set-section` or `/guide edit` to add content._',
+      content: '_No sections configured yet. Use `/guide set-section` or the Web Dashboard to add content._',
     });
   }
 
-  detailBlocks.push({ type: 'divider' });
-  detailBlocks.push({
-    type: 'text',
-    content: `-# Guide: \`${guide.slug}\` • INDRA BOT SYSTEM`,
+  const customButtons = (guide.buttonsJson ?? []).slice(0, 15);
+  const resolvedButtons: CardButtonSpec[] = [];
+  customButtons.forEach((btn, idx) => {
+    const built = buildResourceButtonSpec({
+      label: btn.label,
+      url: btn.url,
+      emoji: btn.emoji ?? null,
+      vaultCustomId: `guide:dl:${guide.slug}:btn:${idx}`,
+    });
+    if (built) resolvedButtons.push(built);
   });
 
-  if (guide.faqItemsJson.length > 0) {
+  if (resolvedButtons.length > 0) {
+    const notedButtons = customButtons.filter((b) => b.note && b.note.trim());
+    if (detailBlocks.length > 0) {
+      detailBlocks.push({ type: 'divider' });
+    }
+    if (layout.showDownloadList !== false && notedButtons.length > 0) {
+      detailBlocks.push({
+        type: 'text',
+        content: [
+          '### 📦 Downloads & Links',
+          ...customButtons
+            .filter((b) => b.url?.trim())
+            .map((b) => {
+              const em = b.emoji?.trim() ? `${b.emoji.trim()} ` : '⬇️ ';
+              const notePart = b.note?.trim() ? ` — ${truncateText(b.note.trim(), 160)}` : '';
+              return `• ${em}**${truncateText(b.label, 80)}**${notePart}`;
+            }),
+        ].join('\n'),
+      });
+    }
+    for (const row of chunkButtons(resolvedButtons, 5)) {
+      detailBlocks.push({ type: 'buttons', buttons: row });
+    }
+  }
+
+  if (layout.showFaq !== false && guide.faqItemsJson.length > 0) {
+    if (detailBlocks.length > 0) {
+      detailBlocks.push({ type: 'divider' });
+    }
     detailBlocks.push({
       type: 'select',
       customId: `guide:faq:${guide.slug}`,
-      placeholder: 'Select an issue or question for an instant fix...',
+      placeholder: truncateText(
+        layout.faqPlaceholder?.trim() || 'Select an issue or question for an instant fix...',
+        150,
+      ),
       options: guide.faqItemsJson.slice(0, 25).map((item) => ({
         label: truncateText(item.label, 100),
         value: truncateText(item.id, 100),
@@ -594,12 +867,37 @@ export function buildGuideCard(guide: GuideRow): ComponentsV2Payload {
     });
   }
 
+  if (layout.showFooter !== false) {
+    const footerContent =
+      guide.footerText?.trim() || `Guide: \`${guide.slug}\` • INDRA BOT SYSTEM`;
+    if (detailBlocks.length > 0) {
+      detailBlocks.push({ type: 'divider' });
+    }
+    detailBlocks.push({
+      type: 'text',
+      content: `-# ${truncateText(footerContent, 180)}`,
+    });
+  }
+
+  if (detailBlocks.length === 0) {
+    detailBlocks.push({
+      type: 'text',
+      content: `✦ **${truncateText(guide.title, 150)}** ✦`,
+    });
+  }
+
+  const budgetedBlocks = trimBlocksWithinComponentBudget(
+    containers,
+    detailBlocks,
+    Boolean(pingText && pingText.trim()),
+  );
+
   containers.push({
     accentColor: accent,
-    blocks: detailBlocks,
+    blocks: budgetedBlocks,
   });
 
-  return buildComponentsV2Message({ containers });
+  return buildComponentsV2Message({ pingText, containers });
 }
 
 /**

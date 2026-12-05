@@ -27,10 +27,12 @@ async function loadLinksConfig(client: BotClient, guildId: string): Promise<Link
   const raw = panel?.payloadJson as Partial<LinksPanelConfig> | undefined;
   return {
     title: typeof raw?.title === 'string' && raw.title.trim() ? raw.title : DEFAULT_LINKS_CONFIG.title,
+    eyebrow: typeof raw?.eyebrow === 'string' ? raw.eyebrow : null,
     description:
       typeof raw?.description === 'string' && raw.description.trim()
         ? raw.description
         : DEFAULT_LINKS_CONFIG.description,
+    footerText: typeof raw?.footerText === 'string' ? raw.footerText : null,
     pingMembers:
       typeof raw?.pingMembers === 'boolean' ? raw.pingMembers : DEFAULT_LINKS_CONFIG.pingMembers,
     thumbnailUrl: raw?.thumbnailUrl ?? DEFAULT_LINKS_CONFIG.thumbnailUrl,
