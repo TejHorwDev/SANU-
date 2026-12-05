@@ -7,6 +7,8 @@ import { hexToIntColor } from '@/lib/shared';
 
 type PrizeMode = 'license_key' | 'account_pass' | 'both' | 'package_only';
 type ShareMode = 'unique_pool' | 'shared_single';
+type VerifyMode = 'ai_with_fallback' | 'staff_only' | 'none';
+type DeliveryTarget = 'ticket_only' | 'dm_only' | 'ticket_and_dm';
 
 interface GiveawayPrizeItem {
   id: string;
@@ -15,6 +17,7 @@ interface GiveawayPrizeItem {
   password?: string | null;
   note?: string | null;
   claimedByUserId?: string | null;
+  claimedByUsername?: string | null;
   claimedAt?: string | null;
 }
 
@@ -372,205 +375,250 @@ export async function POST(req: NextRequest) {
   const giveawayId = typeof body.id === 'number' && body.id > 0 ? body.id : null;
   const slug = slugifyGiveaway(typeof body.slug === 'string' && body.slug.trim() ? body.slug : title);
 
-  const existingRes = giveawayId
-    ? await pool.query(`SELECT * FROM giveaways WHERE guild_id = $1 AND id = $2 LIMIT 1`, [
-        auth.guildId,
-        giveawayId,
-      ])
-    : await pool.query(`SELECT * FROM giveaways WHERE guild_id = $1 AND slug = $2 LIMIT 1`, [
-        auth.guildId,
-        slug,
-      ]);
+  const client = await pool.connect();
+  let savedId = 0;
+  try {
+    await client.query('BEGIN');
 
-  const existing = existingRes.rows[0] as Record<string, unknown> | undefined;
-  const existingPool = Array.isArray(existing?.prize_pool)
-    ? (existing.prize_pool as GiveawayPrizeItem[])
-    : [];
-
-  const prizeMode = (
-    ['license_key', 'account_pass', 'both', 'package_only'].includes(String(body.prizeMode ?? ''))
-      ? String(body.prizeMode)
-      : String(existing?.prize_mode ?? 'license_key')
-  ) as PrizeMode;
-
-  const shareMode = (
-    body.shareMode === 'shared_single' ? 'shared_single' : 'unique_pool'
-  ) as ShareMode;
-
-  const prizePool =
-    typeof body.prizePoolText === 'string'
-      ? parsePrizePoolLinesWeb(body.prizePoolText, prizeMode, existingPool)
-      : existingPool;
-
-  const rawMaxClaims = Number(body.maxClaims ?? 0);
-  const maxClaims =
-    Number.isFinite(rawMaxClaims) && rawMaxClaims > 0
-      ? Math.min(5000, Math.floor(rawMaxClaims))
-      : prizeMode !== 'package_only' && shareMode === 'unique_pool'
-        ? Math.max(1, prizePool.length)
-        : Number(existing?.max_claims ?? 10);
-
-  const accentColor =
-    typeof body.accentColor === 'number'
-      ? body.accentColor
-      : typeof body.accentHex === 'string'
-        ? hexToIntColor(body.accentHex)
-        : Number(existing?.accent_color ?? rawConfig.global_accent_color ?? 0xef4444);
-
-  const status = ['active', 'ended', 'draft'].includes(String(body.status ?? ''))
-    ? String(body.status)
-    : 'active';
-
-  const channelId =
-    body.channelId !== undefined
-      ? nullableSnowflake(body.channelId)
-      : (existing?.channel_id as string | null) ??
-        (rawConfig.giveaway_channel_id as string | null) ??
-        null;
-
-  const savedRow = existing
-    ? await pool.query(
-        `UPDATE giveaways SET
-          slug = $3,
-          title = $4,
-          description = $5,
-          product_slug = $6,
-          prize_mode = $7,
-          share_mode = $8,
-          prize_pool = $9::jsonb,
-          max_claims = $10,
-          package_filename = $11,
-          package_url = $12,
-          package_notes = $13,
-          requirements_text = $14,
-          youtube_channel_name = $15,
-          youtube_channel_handle = $16,
-          youtube_channel_url = $17,
-          require_youtube_verify = $18,
-          required_role_id = $19,
-          grant_role_id = $20,
-          channel_id = $21,
-          thumbnail_url = $22,
-          banner_url = $23,
-          accent_color = $24,
-          button_label = $25,
-          status = $26,
-          updated_at = NOW()
-         WHERE guild_id = $1 AND id = $2
-         RETURNING id, slug`,
-        [
-          auth.guildId,
-          Number(existing.id),
-          slug,
-          title,
-          typeof body.description === 'string' ? body.description.trim() : '',
-          typeof body.productSlug === 'string' && body.productSlug.trim() ? body.productSlug.trim() : null,
-          prizeMode,
-          shareMode,
-          JSON.stringify(prizePool),
-          maxClaims,
-          typeof body.packageFilename === 'string' && body.packageFilename.trim()
-            ? body.packageFilename.trim()
-            : null,
-          typeof body.packageUrl === 'string' && body.packageUrl.trim() ? body.packageUrl.trim() : null,
-          typeof body.packageNotes === 'string' && body.packageNotes.trim()
-            ? body.packageNotes.trim()
-            : null,
-          typeof body.requirementsText === 'string' && body.requirementsText.trim()
-            ? body.requirementsText.trim()
-            : null,
-          typeof body.youtubeChannelName === 'string' && body.youtubeChannelName.trim()
-            ? body.youtubeChannelName.trim()
-            : null,
-          typeof body.youtubeChannelHandle === 'string' && body.youtubeChannelHandle.trim()
-            ? body.youtubeChannelHandle.trim()
-            : null,
-          typeof body.youtubeChannelUrl === 'string' && body.youtubeChannelUrl.trim()
-            ? body.youtubeChannelUrl.trim()
-            : null,
-          typeof body.requireYoutubeVerify === 'boolean' ? body.requireYoutubeVerify : true,
-          nullableSnowflake(body.requiredRoleId),
-          nullableSnowflake(body.grantRoleId),
-          channelId,
-          typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
-            ? body.thumbnailUrl.trim()
-            : null,
-          typeof body.bannerUrl === 'string' && body.bannerUrl.trim() ? body.bannerUrl.trim() : null,
-          accentColor,
-          typeof body.buttonLabel === 'string' && body.buttonLabel.trim()
-            ? body.buttonLabel.trim()
-            : '🎁 Claim Giveaway',
-          status,
-        ],
-      )
-    : await pool.query(
-        `INSERT INTO giveaways (
-          guild_id, slug, title, description, product_slug, prize_mode, share_mode,
-          prize_pool, max_claims, package_filename, package_url, package_notes,
-          requirements_text, youtube_channel_name, youtube_channel_handle, youtube_channel_url,
-          require_youtube_verify, required_role_id, grant_role_id, channel_id,
-          thumbnail_url, banner_url, accent_color, button_label, status, updated_at
-        ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7,
-          $8::jsonb, $9, $10, $11, $12,
-          $13, $14, $15, $16,
-          $17, $18, $19, $20,
-          $21, $22, $23, $24, $25, NOW()
+    const existingRes = giveawayId
+      ? await client.query(
+          `SELECT * FROM giveaways WHERE guild_id = $1 AND id = $2 LIMIT 1 FOR UPDATE`,
+          [auth.guildId, giveawayId],
         )
-        RETURNING id, slug`,
-        [
-          auth.guildId,
-          slug,
-          title,
-          typeof body.description === 'string' ? body.description.trim() : '',
-          typeof body.productSlug === 'string' && body.productSlug.trim() ? body.productSlug.trim() : null,
-          prizeMode,
-          shareMode,
-          JSON.stringify(prizePool),
-          maxClaims,
-          typeof body.packageFilename === 'string' && body.packageFilename.trim()
-            ? body.packageFilename.trim()
-            : null,
-          typeof body.packageUrl === 'string' && body.packageUrl.trim() ? body.packageUrl.trim() : null,
-          typeof body.packageNotes === 'string' && body.packageNotes.trim()
-            ? body.packageNotes.trim()
-            : null,
-          typeof body.requirementsText === 'string' && body.requirementsText.trim()
-            ? body.requirementsText.trim()
-            : null,
-          typeof body.youtubeChannelName === 'string' && body.youtubeChannelName.trim()
-            ? body.youtubeChannelName.trim()
-            : null,
-          typeof body.youtubeChannelHandle === 'string' && body.youtubeChannelHandle.trim()
-            ? body.youtubeChannelHandle.trim()
-            : null,
-          typeof body.youtubeChannelUrl === 'string' && body.youtubeChannelUrl.trim()
-            ? body.youtubeChannelUrl.trim()
-            : null,
-          typeof body.requireYoutubeVerify === 'boolean' ? body.requireYoutubeVerify : true,
-          nullableSnowflake(body.requiredRoleId),
-          nullableSnowflake(body.grantRoleId),
-          channelId,
-          typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
-            ? body.thumbnailUrl.trim()
-            : null,
-          typeof body.bannerUrl === 'string' && body.bannerUrl.trim() ? body.bannerUrl.trim() : null,
-          accentColor,
-          typeof body.buttonLabel === 'string' && body.buttonLabel.trim()
-            ? body.buttonLabel.trim()
-            : '🎁 Claim Giveaway',
-          status,
-        ],
-      );
+      : await client.query(
+          `SELECT * FROM giveaways WHERE guild_id = $1 AND slug = $2 LIMIT 1 FOR UPDATE`,
+          [auth.guildId, slug],
+        );
 
-  const savedId = Number(savedRow.rows[0]!.id);
+    const existing = existingRes.rows[0] as Record<string, unknown> | undefined;
+    const existingPool = Array.isArray(existing?.prize_pool)
+      ? (existing.prize_pool as GiveawayPrizeItem[])
+      : [];
+
+    const prizeMode = (
+      ['license_key', 'account_pass', 'both', 'package_only'].includes(String(body.prizeMode ?? ''))
+        ? String(body.prizeMode)
+        : String(existing?.prize_mode ?? 'license_key')
+    ) as PrizeMode;
+
+    const shareMode = (
+      body.shareMode === 'shared_single' ? 'shared_single' : 'unique_pool'
+    ) as ShareMode;
+
+    const prizePool =
+      typeof body.prizePoolText === 'string'
+        ? parsePrizePoolLinesWeb(body.prizePoolText, prizeMode, existingPool)
+        : existingPool;
+
+    const rawMaxClaims = Number(body.maxClaims ?? 0);
+    const maxClaims =
+      Number.isFinite(rawMaxClaims) && rawMaxClaims > 0
+        ? Math.min(5000, Math.floor(rawMaxClaims))
+        : prizeMode !== 'package_only' && shareMode === 'unique_pool'
+          ? Math.max(1, prizePool.length)
+          : Number(existing?.max_claims ?? 10);
+
+    const accentColor =
+      typeof body.accentColor === 'number'
+        ? body.accentColor
+        : typeof body.accentHex === 'string'
+          ? hexToIntColor(body.accentHex)
+          : Number(existing?.accent_color ?? rawConfig.global_accent_color ?? 0xef4444);
+
+    const status = ['active', 'ended', 'draft'].includes(String(body.status ?? ''))
+      ? String(body.status)
+      : 'active';
+
+    const verifyMode = (
+      body.verifyMode === 'ai_with_fallback' ||
+      body.verifyMode === 'staff_only' ||
+      body.verifyMode === 'none'
+        ? body.verifyMode
+        : typeof body.requireYoutubeVerify === 'boolean'
+          ? body.requireYoutubeVerify
+            ? 'ai_with_fallback'
+            : 'none'
+          : String(existing?.verify_mode ?? 'ai_with_fallback')
+    ) as VerifyMode;
+    const requireYoutubeVerify = verifyMode !== 'none';
+
+    const deliveryTarget = (
+      body.deliveryTarget === 'dm_only' ||
+      body.deliveryTarget === 'ticket_and_dm' ||
+      body.deliveryTarget === 'ticket_only'
+        ? body.deliveryTarget
+        : String(existing?.delivery_target ?? 'ticket_only')
+    ) as DeliveryTarget;
+
+    const channelId =
+      body.channelId !== undefined
+        ? nullableSnowflake(body.channelId)
+        : (existing?.channel_id as string | null) ??
+          (rawConfig.giveaway_channel_id as string | null) ??
+          null;
+
+    const savedRow = existing
+      ? await client.query(
+          `UPDATE giveaways SET
+            slug = $3,
+            title = $4,
+            description = $5,
+            product_slug = $6,
+            prize_mode = $7,
+            share_mode = $8,
+            prize_pool = $9::jsonb,
+            max_claims = $10,
+            package_filename = $11,
+            package_url = $12,
+            package_notes = $13,
+            requirements_text = $14,
+            youtube_channel_name = $15,
+            youtube_channel_handle = $16,
+            youtube_channel_url = $17,
+            require_youtube_verify = $18,
+            verify_mode = $19,
+            delivery_target = $20,
+            required_role_id = $21,
+            grant_role_id = $22,
+            channel_id = $23,
+            thumbnail_url = $24,
+            banner_url = $25,
+            accent_color = $26,
+            button_label = $27,
+            status = $28,
+            updated_at = NOW()
+           WHERE guild_id = $1 AND id = $2
+           RETURNING id, slug`,
+          [
+            auth.guildId,
+            Number(existing.id),
+            slug,
+            title,
+            typeof body.description === 'string' ? body.description.trim() : '',
+            typeof body.productSlug === 'string' && body.productSlug.trim()
+              ? body.productSlug.trim()
+              : null,
+            prizeMode,
+            shareMode,
+            JSON.stringify(prizePool),
+            maxClaims,
+            typeof body.packageFilename === 'string' && body.packageFilename.trim()
+              ? body.packageFilename.trim()
+              : null,
+            typeof body.packageUrl === 'string' && body.packageUrl.trim() ? body.packageUrl.trim() : null,
+            typeof body.packageNotes === 'string' && body.packageNotes.trim()
+              ? body.packageNotes.trim()
+              : null,
+            typeof body.requirementsText === 'string' && body.requirementsText.trim()
+              ? body.requirementsText.trim()
+              : null,
+            typeof body.youtubeChannelName === 'string' && body.youtubeChannelName.trim()
+              ? body.youtubeChannelName.trim()
+              : null,
+            typeof body.youtubeChannelHandle === 'string' && body.youtubeChannelHandle.trim()
+              ? body.youtubeChannelHandle.trim()
+              : null,
+            typeof body.youtubeChannelUrl === 'string' && body.youtubeChannelUrl.trim()
+              ? body.youtubeChannelUrl.trim()
+              : null,
+            requireYoutubeVerify,
+            verifyMode,
+            deliveryTarget,
+            nullableSnowflake(body.requiredRoleId),
+            nullableSnowflake(body.grantRoleId),
+            channelId,
+            typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
+              ? body.thumbnailUrl.trim()
+              : null,
+            typeof body.bannerUrl === 'string' && body.bannerUrl.trim() ? body.bannerUrl.trim() : null,
+            accentColor,
+            typeof body.buttonLabel === 'string' && body.buttonLabel.trim()
+              ? body.buttonLabel.trim()
+              : '🎁 Claim Giveaway',
+            status,
+          ],
+        )
+      : await client.query(
+          `INSERT INTO giveaways (
+            guild_id, slug, title, description, product_slug, prize_mode, share_mode,
+            prize_pool, max_claims, package_filename, package_url, package_notes,
+            requirements_text, youtube_channel_name, youtube_channel_handle, youtube_channel_url,
+            require_youtube_verify, verify_mode, delivery_target, required_role_id, grant_role_id,
+            channel_id, thumbnail_url, banner_url, accent_color, button_label, status, updated_at
+          ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7,
+            $8::jsonb, $9, $10, $11, $12,
+            $13, $14, $15, $16,
+            $17, $18, $19, $20, $21,
+            $22, $23, $24, $25, $26, $27, NOW()
+          )
+          RETURNING id, slug`,
+          [
+            auth.guildId,
+            slug,
+            title,
+            typeof body.description === 'string' ? body.description.trim() : '',
+            typeof body.productSlug === 'string' && body.productSlug.trim()
+              ? body.productSlug.trim()
+              : null,
+            prizeMode,
+            shareMode,
+            JSON.stringify(prizePool),
+            maxClaims,
+            typeof body.packageFilename === 'string' && body.packageFilename.trim()
+              ? body.packageFilename.trim()
+              : null,
+            typeof body.packageUrl === 'string' && body.packageUrl.trim() ? body.packageUrl.trim() : null,
+            typeof body.packageNotes === 'string' && body.packageNotes.trim()
+              ? body.packageNotes.trim()
+              : null,
+            typeof body.requirementsText === 'string' && body.requirementsText.trim()
+              ? body.requirementsText.trim()
+              : null,
+            typeof body.youtubeChannelName === 'string' && body.youtubeChannelName.trim()
+              ? body.youtubeChannelName.trim()
+              : null,
+            typeof body.youtubeChannelHandle === 'string' && body.youtubeChannelHandle.trim()
+              ? body.youtubeChannelHandle.trim()
+              : null,
+            typeof body.youtubeChannelUrl === 'string' && body.youtubeChannelUrl.trim()
+              ? body.youtubeChannelUrl.trim()
+              : null,
+            requireYoutubeVerify,
+            verifyMode,
+            deliveryTarget,
+            nullableSnowflake(body.requiredRoleId),
+            nullableSnowflake(body.grantRoleId),
+            channelId,
+            typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
+              ? body.thumbnailUrl.trim()
+              : null,
+            typeof body.bannerUrl === 'string' && body.bannerUrl.trim() ? body.bannerUrl.trim() : null,
+            accentColor,
+            typeof body.buttonLabel === 'string' && body.buttonLabel.trim()
+              ? body.buttonLabel.trim()
+              : '🎁 Claim Giveaway',
+            status,
+          ],
+        );
+
+    await client.query('COMMIT');
+    savedId = Number(savedRow.rows[0]!.id);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+
   let syncData = null;
   let warning: string | null = null;
-  if (body.syncDiscord !== false && status !== 'draft') {
+  const effectiveChannelId = nullableSnowflake(body.channelId) ?? (rawConfig.giveaway_channel_id as string | null) ?? null;
+  if (body.syncDiscord !== false && ['active', 'ended'].includes(String(body.status ?? 'active'))) {
     const bridge = await callBotBridge('/internal/giveaways/sync', 'POST', {
       guildId: auth.guildId,
       giveawayId: savedId,
-      ...(channelId ? { channelId } : {}),
+      ...(effectiveChannelId ? { channelId: effectiveChannelId } : {}),
     });
     if (bridge.ok) {
       syncData = bridge.data ?? null;

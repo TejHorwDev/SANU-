@@ -286,6 +286,8 @@ export type GiveawayPrizeMode = 'license_key' | 'account_pass' | 'both' | 'packa
 export type GiveawayShareMode = 'unique_pool' | 'shared_single';
 export type GiveawayStatus = 'draft' | 'active' | 'ended';
 export type GiveawayClaimStatus = 'pending_screenshot' | 'needs_staff' | 'delivered';
+export type GiveawayVerifyMode = 'ai_with_fallback' | 'staff_only' | 'none';
+export type GiveawayDeliveryTarget = 'ticket_only' | 'dm_only' | 'ticket_and_dm';
 
 export interface GiveawayPrizeItem {
   id: string;
@@ -294,6 +296,7 @@ export interface GiveawayPrizeItem {
   password?: string | null;
   note?: string | null;
   claimedByUserId?: string | null;
+  claimedByUsername?: string | null;
   claimedAt?: string | null;
 }
 
@@ -319,6 +322,11 @@ export const giveaways = pgTable(
     youtubeChannelHandle: text('youtube_channel_handle'),
     youtubeChannelUrl: text('youtube_channel_url'),
     requireYoutubeVerify: boolean('require_youtube_verify').notNull().default(true),
+    verifyMode: text('verify_mode').$type<GiveawayVerifyMode>().notNull().default('ai_with_fallback'),
+    deliveryTarget: text('delivery_target')
+      .$type<GiveawayDeliveryTarget>()
+      .notNull()
+      .default('ticket_only'),
     requiredRoleId: text('required_role_id'),
     grantRoleId: text('grant_role_id'),
     channelId: text('channel_id'),

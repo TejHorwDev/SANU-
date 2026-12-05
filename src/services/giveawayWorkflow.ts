@@ -402,7 +402,9 @@ export async function openGiveawayClaimTicketAndStart(input: {
   });
 
   let autoDelivered = false;
-  if (!reservation.giveaway.requireYoutubeVerify) {
+  const shouldBypassVerify =
+    reservation.giveaway.verifyMode === 'none' || !reservation.giveaway.requireYoutubeVerify;
+  if (shouldBypassVerify) {
     const delivered = await deliverVerifiedGiveawayPrize({
       client,
       guild,
@@ -567,29 +569,77 @@ export async function deliverVerifiedGiveawayPrize(input: {
     }
   }
 
+  const deliveryMode = fulfillment.giveaway.deliveryTarget ?? 'ticket_only';
+  let dmDelivered = false;
   let channelDelivered = false;
-  if (targetChannel && 'send' in targetChannel) {
+
+  if (deliveryMode === 'dm_only' || deliveryMode === 'ticket_and_dm') {
     try {
-      await targetChannel.send(buildDeliveryPayload(canAttach));
-      channelDelivered = true;
-    } catch {
-      if (effectiveDownloadUrl) {
-        await targetChannel.send(buildDeliveryPayload(false));
-        channelDelivered = true;
+      const member =
+        guild.members.cache.get(fulfillment.claim.userId) ??
+        (await guild.members.fetch(fulfillment.claim.userId));
+      const dmPayload = buildDeliveryPayload(canAttach);
+      try {
+        await member.send(dmPayload);
+        dmDelivered = true;
+      } catch {
+        if (effectiveDownloadUrl) {
+          await member.send(buildDeliveryPayload(false));
+          dmDelivered = true;
+        }
       }
+    } catch {
+      // User has DMs locked; fallback safely to ticket channel below.
     }
   }
 
-  let dmDelivered = false;
-  try {
-    const member =
-      guild.members.cache.get(fulfillment.claim.userId) ??
-      (await guild.members.fetch(fulfillment.claim.userId));
-    const dmPayload = buildDeliveryPayload(canAttach && !channelDelivered);
-    await member.send(dmPayload);
-    dmDelivered = true;
-  } catch {
-    // Non-fatal if user has server DMs disabled; already delivered inside ticket.
+  if (targetChannel && 'send' in targetChannel) {
+    if (deliveryMode === 'dm_only' && dmDelivered) {
+      const dmNoticeCard = buildComponentsV2Message({
+        pingText: `<@${fulfillment.claim.userId}>`,
+        containers: [
+          {
+            accentColor: INDRA_COLORS.GREEN,
+            blocks: [
+              {
+                type: 'text',
+                content: [
+                  '### ✅ Verified! Prize Sent to Your Direct Messages (DM)',
+                  `Your Key / Login & Package for **${truncateText(fulfillment.giveaway.title, 100)}** has been sent privately to your Discord DM!`,
+                  '',
+                  'Check your DMs now, save your credentials & package, then click **Done — Close Ticket** below to auto-close this ticket.',
+                ].join('\n'),
+              },
+              { type: 'divider' },
+              {
+                type: 'buttons',
+                buttons: [
+                  {
+                    label: 'Done — Close Ticket',
+                    emoji: '✅',
+                    style: 'success',
+                    customId: `giveaway:done:${fulfillment.claim.id}:${guild.id}`,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      await targetChannel
+        .send({ ...dmNoticeCard, allowedMentions: { users: [fulfillment.claim.userId] } })
+        .catch(() => undefined);
+    } else {
+      try {
+        await targetChannel.send(buildDeliveryPayload(canAttach));
+        channelDelivered = true;
+      } catch {
+        if (effectiveDownloadUrl) {
+          await targetChannel.send(buildDeliveryPayload(false));
+          channelDelivered = true;
+        }
+      }
+    }
   }
 
   if (client.deliveryService) {
@@ -694,6 +744,37 @@ export async function processGiveawayScreenshotAttachment(input: {
 
   const guildConfig = await client.guildConfigService?.getConfig(guild.id);
   const ytTarget = resolveYouTubeTarget(giveaway, guildConfig);
+
+  // Staff-only screenshot approval mode: store screenshot immediately & ping staff without calling AI.
+  if (giveaway.verifyMode === 'staff_only') {
+    const updatedClaim =
+      (await client.giveawayService.recordVerificationAttempt({
+        guildId: guild.id,
+        claimId: claim.id,
+        status: 'needs_staff',
+        screenshotUrl: attachment.url,
+        screenshotHash: downloaded.data.sha256,
+        aiVerdict: 'staff_only',
+        aiConfidence: 100,
+        aiReason: 'Screenshot uploaded — waiting for Staff approval (Staff-Only mode).',
+      })) ?? claim;
+
+    const validStaff = await resolveValidStaffRoleIds(guild, guildConfig?.staffRoleIds ?? []);
+    const staffPing = validStaff.map((r) => `<@&${r}>`).join(' ');
+
+    await channel.send({
+      ...buildStaffReviewNoticeCard({
+        claim: updatedClaim,
+        giveaway,
+        reason: `Screenshot received! Staff approval required for ${ytTarget.channelName} (${ytTarget.channelHandle}).`,
+        confidence: 100,
+        staffPing: staffPing || undefined,
+      }),
+      allowedMentions: { roles: validStaff },
+    });
+    return;
+  }
+
   const apiKey = guildConfig?.geminiApiKey?.trim() || process.env.GEMINI_API_KEY?.trim() || null;
 
   const verify = await analyzeScreenshotWithGemini({
@@ -934,4 +1015,88 @@ export async function releaseGiveawayClaimAndRefreshCard(
   if (released) {
     await refreshGiveawayCardSafely(client, guild, target.giveawayId);
   }
+}
+
+/**
+ * Called when the user clicks "Done — Close Ticket" in their Ticket chat OR in their DM.
+ * Archives transcript cleanly while preserving the delivered claim record (1-per-account lock),
+ * then removes the temporary #claim-XXXX channel after a short pause.
+ */
+export async function completeGiveawayClaimDone(input: {
+  readonly client: BotClient;
+  readonly guild: Guild;
+  readonly claimId: number;
+  readonly actorUserId: string;
+  readonly actorTag: string;
+  readonly isStaff: boolean;
+}): Promise<{ ok: true; message: string } | { ok: false; reason: string }> {
+  const { client, guild, claimId, actorUserId, actorTag, isStaff } = input;
+  if (!client.giveawayService) {
+    return { ok: false, reason: 'Giveaway service unavailable.' };
+  }
+
+  const claim = await client.giveawayService.getClaimById(guild.id, claimId);
+  if (!claim) {
+    return { ok: false, reason: `Claim #${claimId} could not be found.` };
+  }
+
+  if (!isStaff && claim.userId !== actorUserId) {
+    return { ok: false, reason: 'Only the claim owner or Staff can complete and close this ticket.' };
+  }
+
+  if (claim.status !== 'delivered') {
+    return {
+      ok: false,
+      reason: 'Finish verification first (or click Cancel Claim if you want to release your slot).',
+    };
+  }
+
+  let channel: GuildTextBasedChannel | null = null;
+  if (claim.ticketChannelId) {
+    const ch = await guild.channels.fetch(claim.ticketChannelId).catch(() => null);
+    if (ch && ch.isTextBased()) {
+      channel = ch;
+    }
+  }
+
+  let archivedId: string | null = null;
+  if (claim.ticketId && client.ticketService && channel) {
+    const ticket = await client.ticketService.getTicketById(guild.id, claim.ticketId);
+    if (ticket && ticket.status !== 'closed') {
+      const closed = await closePrivateTicket({
+        guild,
+        client,
+        channel,
+        ticket,
+        closedByTag: actorTag,
+        closeReason: 'Prize received — User clicked Done',
+      }).catch(() => null);
+      archivedId = closed?.archivedChannelId ?? null;
+    }
+  }
+
+  if (channel && 'send' in channel) {
+    await channel
+      .send({
+        content: `✅ Marked **Done** by <@${actorUserId}>! Archiving transcript & closing this channel automatically in 3 seconds...`,
+        allowedMentions: { users: [actorUserId] },
+      })
+      .catch(() => undefined);
+
+    if ('delete' in channel && typeof channel.delete === 'function') {
+      const deletable = channel;
+      setTimeout(() => {
+        void deletable
+          .delete(`Giveaway Claim #${claim.id} completed cleanly by ${actorTag}`)
+          .catch(() => undefined);
+      }, 3000);
+    }
+  }
+
+  return {
+    ok: true,
+    message: archivedId
+      ? `✅ All done! Ticket #${claim.ticketId ?? claim.id} transcript archived to <#${archivedId}> and channel closed.`
+      : `✅ All done! Claim #${claim.id} ticket closed cleanly. Enjoy your prize!`,
+  };
 }

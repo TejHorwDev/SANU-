@@ -1,9 +1,13 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Guild } from 'discord.js';
 import type { BotDatabase } from '../src/db/client.js';
 import { ensureSchema } from '../src/db/migrate.js';
 import * as schema from '../src/db/schema.js';
+import { handleGiveawayButton } from '../src/commands/admin/giveaway.js';
+import { createBotClient } from '../src/client.js';
+import { TicketService } from '../src/services/ticketService.js';
 import {
   computeEffectiveCapacity,
   GiveawayService,
@@ -345,5 +349,123 @@ describe('Giveaway & YouTube AI Verification System', () => {
     expect(JSON.stringify(deliveryCard)).toContain('FREE-KEY-1');
     expect(JSON.stringify(deliveryCard)).toContain('user1');
     expect(JSON.stringify(deliveryCard)).toContain('pass1');
+    expect(JSON.stringify(deliveryCard)).toContain(`giveaway:done:${fulfilled.claim.id}:${guildId}`);
+  });
+
+  it('requires screenshot prompt in staff_only & ai_with_fallback, handles Done close from DM, and never re-sends distributed logins', async () => {
+    const g = await giveawayService.upsertGiveaway({
+      guildId,
+      slug: 'multi-account-drop',
+      title: 'MULTI USER DROP',
+      prizeMode: 'account_pass',
+      shareMode: 'unique_pool',
+      verifyMode: 'staff_only',
+      deliveryTarget: 'dm_only',
+      prizePoolText: 'alpha:111\nbeta:222',
+    });
+    expect(g.verifyMode).toBe('staff_only');
+    expect(g.requireYoutubeVerify).toBe(true);
+    expect(g.deliveryTarget).toBe('dm_only');
+
+    const r1 = await giveawayService.reserveClaimSlot({
+      guildId,
+      giveawayId: g.id,
+      userId: 'user-1',
+      username: 'firstguy',
+    });
+    const r2 = await giveawayService.reserveClaimSlot({
+      guildId,
+      giveawayId: g.id,
+      userId: 'user-2',
+      username: 'secondguy',
+    });
+    if (!r1.ok || !r2.ok) throw new Error('expected reservations');
+
+    const staffCard = buildGiveawayClaimTicketCard({
+      guildName: 'DEV INDRA',
+      giveaway: g,
+      claim: r1.claim,
+    });
+    const cardJson = JSON.stringify(staffCard);
+    expect(cardJson).toContain('Complete these 2 steps to unlock your prize');
+    expect(cardJson).not.toContain('Processing your instant giveaway claim now');
+
+    const f1 = await giveawayService.fulfillClaimWithPrize({
+      guildId,
+      claimId: r1.claim.id,
+      reviewedBy: 'Staff',
+    });
+    const f2 = await giveawayService.fulfillClaimWithPrize({
+      guildId,
+      claimId: r2.claim.id,
+      reviewedBy: 'Staff',
+    });
+    expect(f1.ok && f2.ok).toBe(true);
+    if (!f1.ok || !f2.ok) throw new Error('expected fulfillments');
+    expect(f1.claim.deliveredUsername).toBe('alpha');
+    expect(f2.claim.deliveredUsername).toBe('beta');
+    expect(f2.giveaway.prizePool[0]?.claimedByUsername).toBe('firstguy');
+    expect(f2.giveaway.prizePool[1]?.claimedByUsername).toBe('secondguy');
+
+    // Simulate clicking Done button inside user DM (inGuild: false)
+    const ticketService = new TicketService(db);
+    const ticket = await ticketService.createTicket({
+      guildId,
+      channelId: 'ch-ticket-1',
+      userId: 'user-1',
+      category: 'giveaway_claim',
+    });
+    await giveawayService.attachTicketToClaim(guildId, r1.claim.id, ticket.id, 'ch-ticket-1');
+
+    const mockChannel = {
+      id: 'ch-ticket-1',
+      isTextBased: () => true,
+      send: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
+      messages: {
+        fetch: vi.fn().mockResolvedValue(new Map()),
+        fetchPinned: vi.fn().mockResolvedValue({ find: () => undefined }),
+      },
+      permissionOverwrites: { edit: vi.fn().mockResolvedValue(undefined) },
+    };
+    const mockGuild = {
+      id: guildId,
+      name: 'DEV INDRA',
+      channels: { fetch: vi.fn().mockResolvedValue(mockChannel) },
+    } as unknown as Guild;
+
+    const client = createBotClient();
+    client.giveawayService = giveawayService;
+    client.ticketService = ticketService;
+    client.guildConfigService = guildConfigService;
+    vi.spyOn(client.guilds, 'fetch').mockResolvedValue(mockGuild as never);
+
+    const editReply = vi.fn().mockResolvedValue(undefined);
+    await handleGiveawayButton(
+      {
+        customId: `giveaway:done:${r1.claim.id}:${guildId}`,
+        inGuild: () => false,
+        guild: null,
+        guildId: null,
+        user: { id: 'user-1', username: 'firstguy', tag: 'firstguy#0001' },
+        deferReply: vi.fn().mockResolvedValue(undefined),
+        editReply,
+        reply: vi.fn().mockResolvedValue(undefined),
+      } as never,
+      client,
+    );
+
+    expect(editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining('All done!') }),
+    );
+    // Delivered claim row still prevents user-1 from claiming twice in this giveaway!
+    const retryClaim = await giveawayService.reserveClaimSlot({
+      guildId,
+      giveawayId: g.id,
+      userId: 'user-1',
+      username: 'firstguy',
+    });
+    expect(retryClaim.ok).toBe(false);
+    if (!retryClaim.ok) expect(retryClaim.code).toBe('ALREADY_CLAIMED');
   });
 });

@@ -30,6 +30,113 @@ export interface GuildEntitiesPayload {
   roles: GuildEntityRole[];
 }
 
+export function mapGiveawayRow(
+  row: Record<string, unknown>,
+  fallbackAccentColor = 0xef4444,
+) {
+  const accentColor = Number(row.accent_color ?? fallbackAccentColor);
+  const rawVerifyMode = String(row.verify_mode ?? '');
+  const requireYoutubeVerify =
+    typeof row.require_youtube_verify === 'boolean' ? row.require_youtube_verify : true;
+  const verifyMode = (
+    rawVerifyMode === 'ai_with_fallback' ||
+    rawVerifyMode === 'staff_only' ||
+    rawVerifyMode === 'none'
+      ? rawVerifyMode
+      : requireYoutubeVerify
+        ? 'ai_with_fallback'
+        : 'none'
+  ) as 'ai_with_fallback' | 'staff_only' | 'none';
+
+  const rawDelivery = String(row.delivery_target ?? '');
+  const deliveryTarget = (
+    rawDelivery === 'dm_only' || rawDelivery === 'ticket_and_dm' ? rawDelivery : 'ticket_only'
+  ) as 'ticket_only' | 'dm_only' | 'ticket_and_dm';
+
+  return {
+    id: Number(row.id),
+    slug: String(row.slug),
+    title: String(row.title),
+    description: String(row.description ?? ''),
+    productSlug: (row.product_slug as string | null) ?? null,
+    prizeMode: String(row.prize_mode ?? 'license_key') as
+      | 'license_key'
+      | 'account_pass'
+      | 'both'
+      | 'package_only',
+    shareMode: String(row.share_mode ?? 'unique_pool') as 'unique_pool' | 'shared_single',
+    prizePool: Array.isArray(row.prize_pool)
+      ? (row.prize_pool as Array<{
+          id: string;
+          licenseKey?: string | null;
+          username?: string | null;
+          password?: string | null;
+          note?: string | null;
+          claimedByUserId?: string | null;
+          claimedByUsername?: string | null;
+          claimedAt?: string | null;
+        }>)
+      : [],
+    maxClaims: Number(row.max_claims ?? 10),
+    claimedCount: Number(row.claimed_count ?? 0),
+    packageFilename: (row.package_filename as string | null) ?? null,
+    packageUrl: (row.package_url as string | null) ?? null,
+    packageNotes: (row.package_notes as string | null) ?? null,
+    requirementsText: (row.requirements_text as string | null) ?? null,
+    youtubeChannelName: (row.youtube_channel_name as string | null) ?? null,
+    youtubeChannelHandle: (row.youtube_channel_handle as string | null) ?? null,
+    youtubeChannelUrl: (row.youtube_channel_url as string | null) ?? null,
+    requireYoutubeVerify: verifyMode !== 'none',
+    verifyMode,
+    deliveryTarget,
+    requiredRoleId: (row.required_role_id as string | null) ?? null,
+    grantRoleId: (row.grant_role_id as string | null) ?? null,
+    channelId: (row.channel_id as string | null) ?? null,
+    messageId: (row.message_id as string | null) ?? null,
+    thumbnailUrl: (row.thumbnail_url as string | null) ?? null,
+    bannerUrl: (row.banner_url as string | null) ?? null,
+    accentColor,
+    accentHex: intToHexColor(accentColor),
+    buttonLabel: String(row.button_label ?? '🎁 Claim Giveaway'),
+    status: String(row.status ?? 'active') as 'draft' | 'active' | 'ended',
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString(),
+  };
+}
+
+export function mapGiveawayClaimRow(row: Record<string, unknown>) {
+  return {
+    id: Number(row.id),
+    giveawayId: Number(row.giveaway_id),
+    guildId: String(row.guild_id),
+    userId: String(row.user_id),
+    username: (row.username as string | null) ?? null,
+    ticketId: row.ticket_id ? Number(row.ticket_id) : null,
+    ticketChannelId: (row.ticket_channel_id as string | null) ?? null,
+    status: String(row.status ?? 'pending_screenshot') as
+      | 'pending_screenshot'
+      | 'needs_staff'
+      | 'delivered',
+    screenshotUrl: (row.screenshot_url as string | null) ?? null,
+    screenshotHash: (row.screenshot_hash as string | null) ?? null,
+    aiVerdict: (row.ai_verdict as string | null) ?? null,
+    aiConfidence:
+      row.ai_confidence !== null && row.ai_confidence !== undefined
+        ? Number(row.ai_confidence)
+        : null,
+    aiReason: (row.ai_reason as string | null) ?? null,
+    prizeItemId: (row.prize_item_id as string | null) ?? null,
+    deliveredKey: (row.delivered_key as string | null) ?? null,
+    deliveredUsername: (row.delivered_username as string | null) ?? null,
+    deliveredPassword: (row.delivered_password as string | null) ?? null,
+    deliveredPackageFilename: (row.delivered_package_filename as string | null) ?? null,
+    reviewedBy: (row.reviewed_by as string | null) ?? null,
+    deliveredAt: row.delivered_at ? new Date(String(row.delivered_at)).toISOString() : null,
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    updatedAt: new Date(String(row.updated_at)).toISOString(),
+  };
+}
+
 export async function fetchDashboardState(guildId: string) {
   const pool = await ensureDashboardDb();
   const rawConfig = await ensureGuildConfigRow(guildId);
@@ -338,81 +445,13 @@ export async function fetchDashboardState(guildId: string) {
     url: `/api/media/${row.id}`,
   }));
 
-  const giveaways = giveawaysRes.rows.map((row) => ({
-    id: Number(row.id),
-    slug: String(row.slug),
-    title: String(row.title),
-    description: String(row.description ?? ''),
-    productSlug: (row.product_slug as string | null) ?? null,
-    prizeMode: String(row.prize_mode ?? 'license_key') as
-      | 'license_key'
-      | 'account_pass'
-      | 'both'
-      | 'package_only',
-    shareMode: String(row.share_mode ?? 'unique_pool') as 'unique_pool' | 'shared_single',
-    prizePool: Array.isArray(row.prize_pool)
-      ? (row.prize_pool as Array<{
-          id: string;
-          licenseKey?: string | null;
-          username?: string | null;
-          password?: string | null;
-          note?: string | null;
-          claimedByUserId?: string | null;
-          claimedAt?: string | null;
-        }>)
-      : [],
-    maxClaims: Number(row.max_claims ?? 10),
-    claimedCount: Number(row.claimed_count ?? 0),
-    packageFilename: (row.package_filename as string | null) ?? null,
-    packageUrl: (row.package_url as string | null) ?? null,
-    packageNotes: (row.package_notes as string | null) ?? null,
-    requirementsText: (row.requirements_text as string | null) ?? null,
-    youtubeChannelName: (row.youtube_channel_name as string | null) ?? null,
-    youtubeChannelHandle: (row.youtube_channel_handle as string | null) ?? null,
-    youtubeChannelUrl: (row.youtube_channel_url as string | null) ?? null,
-    requireYoutubeVerify:
-      typeof row.require_youtube_verify === 'boolean' ? row.require_youtube_verify : true,
-    requiredRoleId: (row.required_role_id as string | null) ?? null,
-    grantRoleId: (row.grant_role_id as string | null) ?? null,
-    channelId: (row.channel_id as string | null) ?? null,
-    messageId: (row.message_id as string | null) ?? null,
-    thumbnailUrl: (row.thumbnail_url as string | null) ?? null,
-    bannerUrl: (row.banner_url as string | null) ?? null,
-    accentColor: Number(row.accent_color ?? globalAccentColor),
-    accentHex: intToHexColor(Number(row.accent_color ?? globalAccentColor)),
-    buttonLabel: String(row.button_label ?? '🎁 Claim Giveaway'),
-    status: String(row.status ?? 'active') as 'draft' | 'active' | 'ended',
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString(),
-  }));
+  const giveaways = giveawaysRes.rows.map((row) =>
+    mapGiveawayRow(row as Record<string, unknown>, globalAccentColor),
+  );
 
-  const giveawayClaims = giveawayClaimsRes.rows.map((row) => ({
-    id: Number(row.id),
-    giveawayId: Number(row.giveaway_id),
-    guildId: String(row.guild_id),
-    userId: String(row.user_id),
-    username: (row.username as string | null) ?? null,
-    ticketId: row.ticket_id ? Number(row.ticket_id) : null,
-    ticketChannelId: (row.ticket_channel_id as string | null) ?? null,
-    status: String(row.status ?? 'pending_screenshot') as
-      | 'pending_screenshot'
-      | 'needs_staff'
-      | 'delivered',
-    screenshotUrl: (row.screenshot_url as string | null) ?? null,
-    screenshotHash: (row.screenshot_hash as string | null) ?? null,
-    aiVerdict: (row.ai_verdict as string | null) ?? null,
-    aiConfidence: row.ai_confidence !== null && row.ai_confidence !== undefined ? Number(row.ai_confidence) : null,
-    aiReason: (row.ai_reason as string | null) ?? null,
-    prizeItemId: (row.prize_item_id as string | null) ?? null,
-    deliveredKey: (row.delivered_key as string | null) ?? null,
-    deliveredUsername: (row.delivered_username as string | null) ?? null,
-    deliveredPassword: (row.delivered_password as string | null) ?? null,
-    deliveredPackageFilename: (row.delivered_package_filename as string | null) ?? null,
-    reviewedBy: (row.reviewed_by as string | null) ?? null,
-    deliveredAt: row.delivered_at ? new Date(row.delivered_at).toISOString() : null,
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString(),
-  }));
+  const giveawayClaims = giveawayClaimsRes.rows.map((row) =>
+    mapGiveawayClaimRow(row as Record<string, unknown>),
+  );
 
   const activeOrders = orders.filter((o) => o.status === 'active').length;
   const openTickets = tickets.filter((t) => t.status !== 'closed').length;

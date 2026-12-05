@@ -1,13 +1,16 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
   ExternalLink,
   Gift,
   KeyRound,
+  Lock,
+  MessageSquare,
   Plus,
+  Radio,
   RefreshCw,
   Save,
   Send,
@@ -29,6 +32,8 @@ import ToastBar, { type ToastNotice } from './ToastBar';
 type PrizeMode = 'license_key' | 'account_pass' | 'both' | 'package_only';
 type ShareMode = 'unique_pool' | 'shared_single';
 type GiveawayStatus = 'draft' | 'active' | 'ended';
+type VerifyMode = 'ai_with_fallback' | 'staff_only' | 'none';
+type DeliveryTarget = 'ticket_only' | 'dm_only' | 'ticket_and_dm';
 
 function formatPoolForTextarea(
   g: DashboardState['giveaways'][number] | undefined | null,
@@ -72,6 +77,8 @@ export default function GiveawaysClient({
   const [state, setState] = useState(initialState);
   const [mediaList, setMediaList] = useState<MediaAssetItem[]>(initialState.media);
   const [refreshing, setRefreshing] = useState(false);
+  const [liveSyncEnabled, setLiveSyncEnabled] = useState(true);
+  const [lastLiveSync, setLastLiveSync] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<ToastNotice | null>(null);
 
@@ -107,6 +114,8 @@ export default function GiveawaysClient({
       packageNotes: g?.packageNotes ?? '',
       requirementsText: g?.requirementsText ?? '',
       requireYoutubeVerify: g?.requireYoutubeVerify ?? true,
+      verifyMode: (g?.verifyMode ?? 'ai_with_fallback') as VerifyMode,
+      deliveryTarget: (g?.deliveryTarget ?? 'ticket_only') as DeliveryTarget,
       requiredRoleId: g?.requiredRoleId ?? '',
       grantRoleId: g?.grantRoleId ?? '',
       channelId: g?.channelId ?? state.config.giveawayChannelId ?? '',
@@ -139,6 +148,65 @@ export default function GiveawaysClient({
     () => state.products.find((p) => p.slug === form.productSlug) ?? null,
     [state.products, form.productSlug],
   );
+
+  async function syncLiveSnapshot() {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    try {
+      const res = await fetch('/api/giveaways/live', { cache: 'no-store' });
+      if (!res.ok) return;
+      const live = (await res.json()) as {
+        ok?: boolean;
+        serverTime?: string;
+        giveaways?: DashboardState['giveaways'];
+        giveawayClaims?: DashboardState['giveawayClaims'];
+        aiConfig?: {
+          giveawayChannelId: string | null;
+          hasGeminiApiKey: boolean;
+          geminiKeySource: 'dashboard' | 'env' | 'none';
+          geminiKeyLast4: string | null;
+          youtubeChannelName: string;
+          youtubeChannelHandle: string;
+          youtubeChannelUrl: string;
+        };
+        stats?: {
+          giveawayCount: number;
+          activeGiveaways: number;
+          pendingGiveawayClaims: number;
+        };
+      };
+      if (!live.ok) return;
+
+      setState((prev) => ({
+        ...prev,
+        giveaways: live.giveaways ?? prev.giveaways,
+        giveawayClaims: live.giveawayClaims ?? prev.giveawayClaims,
+        config: live.aiConfig ? { ...prev.config, ...live.aiConfig } : prev.config,
+        stats: live.stats ? { ...prev.stats, ...live.stats } : prev.stats,
+      }));
+      if (live.serverTime) {
+        setLastLiveSync(live.serverTime);
+      }
+    } catch {
+      // Transient network hiccups ignored silently on background poll.
+    }
+  }
+
+  useEffect(() => {
+    if (!liveSyncEnabled) return;
+    const timer = setInterval(() => {
+      void syncLiveSnapshot();
+    }, 3000);
+    const onVisible = () => {
+      if (!document.hidden) {
+        void syncLiveSnapshot();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [liveSyncEnabled]);
 
   async function refreshState() {
     setRefreshing(true);
@@ -286,7 +354,9 @@ export default function GiveawaysClient({
           packageUrl: form.packageUrl,
           packageNotes: form.packageNotes || null,
           requirementsText: form.requirementsText || null,
-          requireYoutubeVerify: form.requireYoutubeVerify,
+          requireYoutubeVerify: form.verifyMode !== 'none',
+          verifyMode: form.verifyMode,
+          deliveryTarget: form.deliveryTarget,
           requiredRoleId: form.requiredRoleId || null,
           grantRoleId: form.grantRoleId || null,
           channelId: form.channelId || aiForm.giveawayChannelId || null,
@@ -445,14 +515,33 @@ export default function GiveawaysClient({
       onRefresh={refreshState}
       refreshing={refreshing}
       actions={
-        <button
-          type="button"
-          onClick={() => setForm(buildGiveawayForm(null))}
-          className="btn-secondary text-xs"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>New Giveaway</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLiveSyncEnabled((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              liveSyncEnabled
+                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
+                : 'border-white/10 bg-[#0d0f14] text-zinc-400'
+            }`}
+            title={
+              lastLiveSync
+                ? `Last live update: ${new Date(lastLiveSync).toLocaleTimeString()}`
+                : 'Polls Discord claims & distributed stock every 3 seconds'
+            }
+          >
+            <Radio className={`h-3.5 w-3.5 ${liveSyncEnabled ? 'animate-pulse text-emerald-400' : ''}`} />
+            <span>{liveSyncEnabled ? 'Live Sync ON' : 'Live Sync Paused'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setForm(buildGiveawayForm(null))}
+            className="btn-secondary text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New Giveaway</span>
+          </button>
+        </div>
       }
     >
       <ToastBar notice={notice} onDismiss={() => setNotice(null)} />
@@ -877,6 +966,53 @@ export default function GiveawaysClient({
                 1 item per line. For Username &amp; Password enter <code>username:password</code>. For
                 Both enter <code>KEY | username | password</code>. Previously claimed items are kept safely when restocking.
               </p>
+
+              {editingGiveaway && editingGiveaway.prizePool.length > 0 && (
+                <div className="border-t border-white/10 pt-3 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-300">
+                    <span>Live Stock Distribution Tracker (Realtime)</span>
+                    <span className="text-zinc-500">
+                      {editingGiveaway.prizePool.filter((i) => !i.claimedByUserId).length} available •{' '}
+                      {editingGiveaway.prizePool.filter((i) => Boolean(i.claimedByUserId)).length} distributed
+                    </span>
+                  </div>
+                  <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                    {editingGiveaway.prizePool.map((item, idx) => {
+                      const label = [
+                        item.licenseKey,
+                        item.username ? `${item.username}:${item.password ?? ''}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' | ');
+                      const claimed = Boolean(item.claimedByUserId);
+                      return (
+                        <div
+                          key={item.id}
+                          className={`flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-[11px] ${
+                            claimed
+                              ? 'border-zinc-700/60 bg-zinc-900/60 text-zinc-400'
+                              : 'border-emerald-500/25 bg-emerald-500/5 text-emerald-200'
+                          }`}
+                        >
+                          <span className="font-mono truncate">
+                            #{idx + 1} {label || item.id}
+                          </span>
+                          {claimed ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                              <Lock className="h-3 w-3 text-amber-400" />
+                              Distributed to {item.claimedByUsername ? `@${item.claimedByUsername}` : item.claimedByUserId}
+                            </span>
+                          ) : (
+                            <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                              Available
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1006,20 +1142,97 @@ export default function GiveawaysClient({
             </div>
           </div>
 
-          <label className="flex items-center gap-2.5 text-xs text-zinc-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.requireYoutubeVerify}
-              onChange={(e) =>
-                setForm((p) => ({ ...p, requireYoutubeVerify: e.target.checked }))
-              }
-              className="h-4 w-4 rounded border-white/20 bg-[#0d0f14]"
-            />
-            <span>
-              Require YouTube Subscription Screenshot Verification (
+          <div className="space-y-2.5 rounded-lg border border-white/10 bg-[#0d0f14] p-4">
+            <label className="text-xs font-semibold text-zinc-200">
+              YouTube Screenshot Verification Mode (
               <strong>{aiForm.youtubeChannelName}</strong> / <code>{aiForm.youtubeChannelHandle}</code>)
-            </span>
-          </label>
+            </label>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {(
+                [
+                  {
+                    id: 'ai_with_fallback',
+                    title: '🤖 AI Auto-Verify + Staff Fallback',
+                    desc: 'Opens ticket, asks screenshot, Gemini AI verifies (pings Staff if busy/no key).',
+                  },
+                  {
+                    id: 'staff_only',
+                    title: '🛡️ Staff Manual Approval Only',
+                    desc: 'Opens ticket, asks screenshot, waits for your 1-click Approve button.',
+                  },
+                  {
+                    id: 'none',
+                    title: '⚡ Instant (Skip Screenshot)',
+                    desc: 'Caution: delivers Key & .EXE immediately with zero YouTube screenshot.',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    setForm((p) => ({
+                      ...p,
+                      verifyMode: opt.id,
+                      requireYoutubeVerify: opt.id !== 'none',
+                    }))
+                  }
+                  className={`rounded-lg border p-2.5 text-left transition ${
+                    form.verifyMode === opt.id
+                      ? opt.id === 'none'
+                        ? 'border-red-500/50 bg-red-500/12 text-red-200'
+                        : 'border-emerald-500/45 bg-emerald-500/12 text-zinc-100'
+                      : 'border-white/10 bg-[#12151d] text-zinc-400 hover:border-white/25'
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{opt.title}</div>
+                  <div className="mt-0.5 text-[11px] opacity-80">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2.5 rounded-lg border border-white/10 bg-[#0d0f14] p-4">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+              <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
+              <span>Where Should Verified Winners Receive Prize?</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {(
+                [
+                  {
+                    id: 'ticket_only',
+                    title: '💬 Ticket Chat Only',
+                    desc: 'Sends key/login & package only inside the private #claim ticket.',
+                  },
+                  {
+                    id: 'dm_only',
+                    title: '📩 User DM Only',
+                    desc: 'DMs prize + Done button cleanly (falls back to ticket if DMs locked).',
+                  },
+                  {
+                    id: 'ticket_and_dm',
+                    title: '📩💬 Both Ticket + DM',
+                    desc: 'Sends prize card inside both the ticket channel and user DM.',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setForm((p) => ({ ...p, deliveryTarget: opt.id }))}
+                  className={`rounded-lg border p-2.5 text-left transition ${
+                    form.deliveryTarget === opt.id
+                      ? 'border-sky-400/50 bg-sky-500/12 text-zinc-100'
+                      : 'border-white/10 bg-[#12151d] text-zinc-400 hover:border-white/25'
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{opt.title}</div>
+                  <div className="mt-0.5 text-[11px] opacity-80">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <MediaPickerField
@@ -1075,10 +1288,18 @@ export default function GiveawaysClient({
             accentHex={form.accentHex}
             eyebrow={`🎁 GIVEAWAY DROP • ${form.status === 'active' ? '🟢 LIVE NOW' : form.status === 'ended' ? '🔒 ENDED' : '📝 DRAFT'}`}
             title={form.title || 'YOUR GIVEAWAY TITLE'}
-            subtitle={`${form.description}\n\n• Remaining Slots: ${Math.max(0, previewSlots - (editingGiveaway?.claimedCount ?? 0))} / ${previewSlots}\n• Verification: ${
-              form.requireYoutubeVerify
-                ? `Subscribe to ${aiForm.youtubeChannelName} (${aiForm.youtubeChannelHandle})`
-                : 'Instant Claim'
+            subtitle={`${form.description}\n\n• Remaining Slots: ${Math.max(0, previewSlots - (editingGiveaway?.claimedCount ?? 0))} / ${previewSlots}\n• Delivery: ${
+              form.deliveryTarget === 'dm_only'
+                ? 'Private User DM Only (+ Done auto-close)'
+                : form.deliveryTarget === 'ticket_and_dm'
+                  ? 'Ticket Chat + DM Backup (+ Done auto-close)'
+                  : 'Private Ticket Chat Only (+ Done auto-close)'
+            }\n• Verification: ${
+              form.verifyMode === 'none'
+                ? 'Instant Claim (No Screenshot)'
+                : form.verifyMode === 'staff_only'
+                  ? `YouTube Screenshot -> Staff Approval (${aiForm.youtubeChannelName})`
+                  : `Subscribe to ${aiForm.youtubeChannelName} (${aiForm.youtubeChannelHandle})`
             }`}
             thumbnailUrl={form.thumbnailUrl}
             bannerUrl={form.bannerUrl}
@@ -1087,7 +1308,7 @@ export default function GiveawaysClient({
                 label: form.buttonLabel.replace(/^🎁\s*/u, '') || 'Claim Giveaway',
                 tone: form.status === 'active' ? 'success' : 'secondary',
               },
-              ...(form.requireYoutubeVerify
+              ...(form.verifyMode !== 'none'
                 ? [{ label: `Subscribe: ${aiForm.youtubeChannelName}`, tone: 'secondary' as const }]
                 : []),
             ]}

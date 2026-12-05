@@ -253,6 +253,8 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     youtube_channel_handle TEXT,
     youtube_channel_url TEXT,
     require_youtube_verify BOOLEAN NOT NULL DEFAULT TRUE,
+    verify_mode TEXT NOT NULL DEFAULT 'ai_with_fallback',
+    delivery_target TEXT NOT NULL DEFAULT 'ticket_only',
     required_role_id TEXT,
     grant_role_id TEXT,
     channel_id TEXT,
@@ -265,6 +267,8 @@ export const SCHEMA_DDL_STATEMENTS: readonly string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );`,
+  `ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS verify_mode TEXT NOT NULL DEFAULT 'ai_with_fallback';`,
+  `ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS delivery_target TEXT NOT NULL DEFAULT 'ticket_only';`,
   `CREATE UNIQUE INDEX IF NOT EXISTS giveaways_guild_slug_idx
     ON giveaways (guild_id, slug);`,
 

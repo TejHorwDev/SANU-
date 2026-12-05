@@ -7,10 +7,13 @@ import {
 } from 'discord.js';
 import {
   computeEffectiveCapacity,
+  type GiveawayDeliveryTarget,
   type GiveawayPrizeMode,
+  type GiveawayVerifyMode,
 } from '../../services/giveawayService.js';
 import {
   approveGiveawayClaimByStaff,
+  completeGiveawayClaimDone,
   ensureGiveawayChannel,
   openGiveawayClaimTicketAndStart,
   processGiveawayScreenshotAttachment,
@@ -63,14 +66,6 @@ export async function handleGiveawayButton(
     return;
   }
 
-  if (!interaction.inGuild() || !interaction.guild) {
-    await interaction.reply({
-      content: 'This giveaway button only works inside a Discord server.',
-      flags: MessageFlags.Ephemeral,
-    });
-    return;
-  }
-
   if (!client.giveawayService || !client.ticketService || !client.guildConfigService) {
     await interaction.reply({
       content: 'Database services are not connected yet.',
@@ -86,6 +81,49 @@ export async function handleGiveawayButton(
   if (!action || !Number.isInteger(rawId) || rawId <= 0) {
     await interaction.reply({
       content: 'Invalid giveaway action.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  // Handle "Done — Close Ticket" from BOTH User DM AND Server Ticket Chat!
+  if (action === 'done') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const targetGuildId = parts[3] || interaction.guildId;
+    if (!targetGuildId) {
+      await interaction.editReply({ content: 'Missing server context for closing this ticket.' });
+      return;
+    }
+    const targetGuild =
+      interaction.guild ?? (await client.guilds.fetch(targetGuildId).catch(() => null));
+    if (!targetGuild) {
+      await interaction.editReply({ content: 'Could not reach the Discord server.' });
+      return;
+    }
+
+    let staffAllowed = false;
+    if (interaction.inGuild()) {
+      staffAllowed = await isStaffInteraction(interaction, client);
+    }
+
+    const doneRes = await completeGiveawayClaimDone({
+      client,
+      guild: targetGuild,
+      claimId: rawId,
+      actorUserId: interaction.user.id,
+      actorTag: interaction.user.tag,
+      isStaff: staffAllowed,
+    });
+
+    await interaction.editReply({
+      content: doneRes.ok ? doneRes.message : `⚠️ ${doneRes.reason}`,
+    });
+    return;
+  }
+
+  if (!interaction.inGuild() || !interaction.guild) {
+    await interaction.reply({
+      content: 'This giveaway button only works inside a Discord server.',
       flags: MessageFlags.Ephemeral,
     });
     return;
@@ -317,10 +355,25 @@ export const giveawayCommand: BotCommand = {
         .addStringOption((opt) =>
           opt.setName('product_slug').setDescription('Optional linked Shop product slug').setRequired(false),
         )
-        .addBooleanOption((opt) =>
+        .addStringOption((opt) =>
           opt
-            .setName('require_youtube')
-            .setDescription('Require YouTube subscription screenshot verification (default true)'),
+            .setName('verify_mode')
+            .setDescription('How YouTube subscription screenshots are verified')
+            .addChoices(
+              { name: 'AI Auto-Verify + Staff Fallback (Recommended)', value: 'ai_with_fallback' },
+              { name: 'Staff Manual Screenshot Approval Only', value: 'staff_only' },
+              { name: 'No Verification (Instant Release)', value: 'none' },
+            ),
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('delivery_target')
+            .setDescription('Where verified users receive credentials & package')
+            .addChoices(
+              { name: 'Ticket Chat Only', value: 'ticket_only' },
+              { name: 'User Direct Message (DM) Only', value: 'dm_only' },
+              { name: 'Ticket Chat + DM Backup', value: 'ticket_and_dm' },
+            ),
         ),
     )
     .addSubcommand((sub) =>
@@ -388,7 +441,10 @@ export const giveawayCommand: BotCommand = {
       const slots = interaction.options.getInteger('slots') ?? 0;
       const packageUrl = interaction.options.getString('package_url');
       const productSlug = interaction.options.getString('product_slug');
-      const requireYoutubeVerify = interaction.options.getBoolean('require_youtube') ?? true;
+      const verifyMode = (interaction.options.getString('verify_mode') ??
+        'ai_with_fallback') as GiveawayVerifyMode;
+      const deliveryTarget = (interaction.options.getString('delivery_target') ??
+        'ticket_only') as GiveawayDeliveryTarget;
 
       const normalizedPoolText = rawPrizes.includes('\n')
         ? rawPrizes
@@ -408,7 +464,9 @@ export const giveawayCommand: BotCommand = {
         maxClaims: slots > 0 ? slots : undefined,
         packageUrl,
         productSlug,
-        requireYoutubeVerify,
+        verifyMode,
+        deliveryTarget,
+        requireYoutubeVerify: verifyMode !== 'none',
         channelId: guildConfig?.giveawayChannelId ?? null,
         status: 'active',
       });

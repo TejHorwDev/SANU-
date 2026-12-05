@@ -6,11 +6,13 @@ import {
   giveaways,
   type GiveawayClaimRow,
   type GiveawayClaimStatus,
+  type GiveawayDeliveryTarget,
   type GiveawayPrizeItem,
   type GiveawayPrizeMode,
   type GiveawayRow,
   type GiveawayShareMode,
   type GiveawayStatus,
+  type GiveawayVerifyMode,
 } from '../db/schema.js';
 import { isValidHttpUrl } from '../utils/validation.js';
 
@@ -25,11 +27,13 @@ function parseHexColorValue(raw: string): number | null {
 export type {
   GiveawayClaimRow,
   GiveawayClaimStatus,
+  GiveawayDeliveryTarget,
   GiveawayPrizeItem,
   GiveawayPrizeMode,
   GiveawayRow,
   GiveawayShareMode,
   GiveawayStatus,
+  GiveawayVerifyMode,
 };
 
 export interface UpsertGiveawayInput {
@@ -52,6 +56,8 @@ export interface UpsertGiveawayInput {
   readonly youtubeChannelHandle?: string | null;
   readonly youtubeChannelUrl?: string | null;
   readonly requireYoutubeVerify?: boolean;
+  readonly verifyMode?: GiveawayVerifyMode;
+  readonly deliveryTarget?: GiveawayDeliveryTarget;
   readonly requiredRoleId?: string | null;
   readonly grantRoleId?: string | null;
   readonly channelId?: string | null;
@@ -325,6 +331,20 @@ export class GiveawayService {
           ? Math.max(1, nextPool.length)
           : existing?.maxClaims ?? 10;
 
+    const resolvedVerifyMode: GiveawayVerifyMode =
+      input.verifyMode ??
+      (input.requireYoutubeVerify === false
+        ? 'none'
+        : input.requireYoutubeVerify === true
+          ? existing?.verifyMode && existing.verifyMode !== 'none'
+            ? existing.verifyMode
+            : 'ai_with_fallback'
+          : existing?.verifyMode ?? 'ai_with_fallback');
+
+    const resolvedRequireVerify = resolvedVerifyMode !== 'none';
+    const resolvedDeliveryTarget: GiveawayDeliveryTarget =
+      input.deliveryTarget ?? existing?.deliveryTarget ?? 'ticket_only';
+
     const now = new Date();
     const values = {
       guildId: input.guildId,
@@ -358,7 +378,9 @@ export class GiveawayService {
         input.youtubeChannelUrl !== undefined
           ? input.youtubeChannelUrl?.trim() || null
           : existing?.youtubeChannelUrl ?? null,
-      requireYoutubeVerify: input.requireYoutubeVerify ?? existing?.requireYoutubeVerify ?? true,
+      requireYoutubeVerify: resolvedRequireVerify,
+      verifyMode: resolvedVerifyMode,
+      deliveryTarget: resolvedDeliveryTarget,
       requiredRoleId:
         input.requiredRoleId !== undefined ? input.requiredRoleId || null : existing?.requiredRoleId ?? null,
       grantRoleId:
@@ -694,6 +716,23 @@ export class GiveawayService {
       let assignedItem: GiveawayPrizeItem | null = null;
       let nextPool = [...(giveaway.prizePool ?? [])];
 
+      const priorDeliveredRows = await tx
+        .select({
+          id: giveawayClaims.id,
+          deliveredKey: giveawayClaims.deliveredKey,
+          deliveredUsername: giveawayClaims.deliveredUsername,
+          deliveredPassword: giveawayClaims.deliveredPassword,
+        })
+        .from(giveawayClaims)
+        .where(and(eq(giveawayClaims.giveawayId, giveaway.id), eq(giveawayClaims.status, 'delivered')));
+
+      const priorFingerprints = new Set(
+        priorDeliveredRows.map(
+          (r) =>
+            `${(r.deliveredKey ?? '').trim()}::${(r.deliveredUsername ?? '').trim()}::${(r.deliveredPassword ?? '').trim()}`,
+        ),
+      );
+
       if (giveaway.prizeMode !== 'package_only') {
         if (giveaway.shareMode === 'shared_single') {
           assignedItem = nextPool[0] ?? null;
@@ -701,13 +740,18 @@ export class GiveawayService {
             return { ok: false, reason: 'No shared key or login credentials are saved in this giveaway.' };
           }
         } else {
-          const openIndex = nextPool.findIndex((item) => !item.claimedByUserId);
+          const openIndex = nextPool.findIndex((item) => {
+            if (item.claimedByUserId) return false;
+            const fp = `${(item.licenseKey ?? '').trim()}::${(item.username ?? '').trim()}::${(item.password ?? '').trim()}`;
+            return !priorFingerprints.has(fp);
+          });
           if (openIndex === -1) {
             return { ok: false, reason: 'No unclaimed keys/accounts remain in this giveaway prize pool.' };
           }
           assignedItem = {
             ...nextPool[openIndex]!,
             claimedByUserId: claim.userId,
+            claimedByUsername: claim.username ?? null,
             claimedAt: now.toISOString(),
           };
           nextPool[openIndex] = assignedItem;

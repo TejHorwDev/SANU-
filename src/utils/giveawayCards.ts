@@ -221,17 +221,23 @@ export function buildGiveawayClaimTicketCard(input: {
   const yt = resolveYouTubeTarget(giveaway, guildConfig);
   const accent = giveaway.accentColor || guildConfig?.globalAccentColor || INDRA_COLORS.CYAN;
 
-  const steps = giveaway.requireYoutubeVerify
+  const isInstantNoVerify =
+    giveaway.verifyMode === 'none' || !giveaway.requireYoutubeVerify;
+  const isStaffOnly = giveaway.verifyMode === 'staff_only';
+
+  const steps = !isInstantNoVerify
     ? [
         `### 🎟️ Giveaway Claim Ticket • ${truncateText(giveaway.title, 100)}`,
         `Welcome <@${claim.userId}>! Your prize slot is **reserved while you verify**.`,
         '',
-        '**Complete these 2 quick steps to receive your prize:**',
+        '**Complete these 2 steps to unlock your prize:**',
         `1️⃣ **Subscribe** to YouTube channel **[${yt.channelName}](${yt.channelUrl})** (\`${yt.channelHandle}\`).`,
-        `2️⃣ **Take a clear screenshot** showing the **Subscribed** button + channel name/handle, and **send the image directly here in this channel**.`,
+        `2️⃣ **Take a clear screenshot** showing the **Subscribed** button + channel name/handle, and **send the image right here in this chat**.`,
         '',
-        '🤖 *SANU AI verifies your screenshot automatically in a few seconds and instantly delivers your Key / Login + Panel Package right here!*',
-        '-# ⚠️ One claim per account per giveaway. Fake, unsubscribed, or stolen screenshots will be rejected.',
+        isStaffOnly
+          ? '🛡️ *Staff will review your uploaded screenshot and deliver your prize with 1 click!*'
+          : '🤖 *SANU AI inspects your screenshot automatically in seconds (with instant Staff fallback) and unlocks your Key / Login & Panel Package!*',
+        '-# ⚠️ Strictly 1 claim per account per giveaway. Fake or reused screenshots will be rejected.',
       ]
     : [
         `### 🎟️ Giveaway Claim Ticket • ${truncateText(giveaway.title, 100)}`,
@@ -239,7 +245,7 @@ export function buildGiveawayClaimTicketCard(input: {
       ];
 
   const buttons: CardButtonSpec[] = [];
-  if (giveaway.requireYoutubeVerify && isValidHttpUrl(yt.channelUrl)) {
+  if (!isInstantNoVerify && isValidHttpUrl(yt.channelUrl)) {
     buttons.push({
       label: truncateText(`Subscribe to ${yt.channelName}`, 75),
       emoji: '📺',
@@ -247,12 +253,14 @@ export function buildGiveawayClaimTicketCard(input: {
       url: yt.channelUrl,
     });
   }
-  buttons.push({
-    label: 'Re-check Screenshot',
-    emoji: '🔄',
-    style: 'secondary',
-    customId: `giveaway:reverify:${claim.id}`,
-  });
+  if (!isInstantNoVerify) {
+    buttons.push({
+      label: 'Re-check Screenshot',
+      emoji: '🔄',
+      style: 'secondary',
+      customId: `giveaway:reverify:${claim.id}`,
+    });
+  }
   buttons.push({
     label: 'Cancel Claim',
     emoji: '🚫',
@@ -404,16 +412,24 @@ export function buildGiveawayPrizeDeliveryCard(input: {
   }
 
   if (claim.deliveredUsername?.trim() || claim.deliveredPassword?.trim()) {
-    const loginLines = [
+    const fieldLines = [
+      claim.deliveredUsername?.trim() ? `• **Username:** \`${claim.deliveredUsername.trim()}\`` : null,
+      claim.deliveredPassword?.trim() ? `• **Password:** \`${claim.deliveredPassword.trim()}\`` : null,
+    ]
+      .filter((l): l is string => l !== null)
+      .join('\n');
+
+    const copyLines = [
       claim.deliveredUsername?.trim() ? `Username: ${claim.deliveredUsername.trim()}` : null,
       claim.deliveredPassword?.trim() ? `Password: ${claim.deliveredPassword.trim()}` : null,
     ]
       .filter((l): l is string => l !== null)
       .join('\n');
+
     mainBlocks.push({ type: 'divider' });
     mainBlocks.push({
       type: 'text',
-      content: `### 👤 Account Login Credentials\n\`\`\`\n${truncateText(loginLines, 400)}\n\`\`\``,
+      content: `### 👤 Account Login Credentials\n${fieldLines}\n\`\`\`\n${truncateText(copyLines, 400)}\n\`\`\``,
     });
   }
 
@@ -456,14 +472,12 @@ export function buildGiveawayPrizeDeliveryCard(input: {
       url: input.guideChannelUrl,
     });
   }
-  if (claim.ticketId) {
-    buttons.push({
-      label: 'Close Ticket',
-      emoji: '🔐',
-      style: 'secondary',
-      customId: `ticket:close:${claim.ticketId}`,
-    });
-  }
+  buttons.push({
+    label: 'Done — Close Ticket',
+    emoji: '✅',
+    style: 'success',
+    customId: `giveaway:done:${claim.id}:${giveaway.guildId}`,
+  });
 
   if (buttons.length > 0) {
     mainBlocks.push({ type: 'divider' });
@@ -473,7 +487,7 @@ export function buildGiveawayPrizeDeliveryCard(input: {
   mainBlocks.push({ type: 'divider' });
   mainBlocks.push({
     type: 'text',
-    content: `-# Save your key & file before closing this ticket • ${brandName}`,
+    content: `-# Save your key/login & file, then click Done to automatically close your ticket • ${brandName}`,
   });
 
   return buildComponentsV2Message({
