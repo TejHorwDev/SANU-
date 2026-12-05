@@ -38,6 +38,7 @@ export default function AppearanceClient({
     supportVoiceChannelId: initialState.config.supportVoiceChannelId ?? '',
     musicTextChannelId: initialState.config.musicTextChannelId ?? '',
     musicVoiceChannelId: initialState.config.musicVoiceChannelId ?? '',
+    giveawayChannelId: initialState.config.giveawayChannelId ?? '',
   });
 
   const [saving, setSaving] = useState(false);
@@ -349,6 +350,7 @@ export default function AppearanceClient({
           {renderSelect('Rules Panel Channel', 'rulesChannelId', textChannels)}
           {renderSelect('Website Links Channel', 'linksChannelId', textChannels)}
           {renderSelect('Announcements Channel', 'announcementChannelId', textChannels)}
+          {renderSelect('Giveaways Drop Channel', 'giveawayChannelId', textChannels)}
           {renderSelect('Payment Proof Channel', 'paymentProofChannelId', textChannels)}
           {renderSelect('Client Reviews Display', 'reviewChannelId', textChannels)}
           {renderSelect('Review Submit Panel', 'reviewSubmitChannelId', textChannels)}

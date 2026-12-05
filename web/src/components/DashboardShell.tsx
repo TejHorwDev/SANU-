@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Film,
+  Gift,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -38,6 +39,7 @@ const NAV_ITEMS = [
   { href: '/appearance', label: 'Appearance & Routing', icon: Palette },
   { href: '/panels', label: 'Panels & Guides', icon: Layers },
   { href: '/shop', label: 'Shop & Showcase', icon: ShoppingBag },
+  { href: '/giveaways', label: 'Giveaways', icon: Gift },
   { href: '/operations', label: 'Orders, Tickets & Reviews', icon: ShieldCheck },
   { href: '/music', label: 'Music Console', icon: Music2 },
   { href: '/media', label: 'Neon Media Vault', icon: Film },

@@ -37,6 +37,8 @@ describe('PostgreSQL schema, GuildConfigService, and PanelService (PGlite)', () 
     const tableNames = (res.rows as Array<{ table_name: string }>).map((r) => r.table_name);
     expect(tableNames).toEqual([
       'client_orders',
+      'giveaway_claims',
+      'giveaways',
       'guides',
       'guild_configs',
       'managed_panels',
@@ -122,7 +124,7 @@ describe('PostgreSQL schema, GuildConfigService, and PanelService (PGlite)', () 
       ],
     );
 
-    expect(detected.unmatchedSlots).toEqual(['review_submit', 'transcript']);
+    expect(detected.unmatchedSlots).toEqual(['review_submit', 'transcript', 'giveaway']);
 
     const saved = await configService.applyAutoDetect(guildId, detected);
     expect(saved.adminChannelId).toBe('1');
@@ -182,7 +184,7 @@ describe('PostgreSQL schema, GuildConfigService, and PanelService (PGlite)', () 
     );
 
     expect(Object.keys(detected.matchedChannels)).toHaveLength(22);
-    expect(detected.unmatchedSlots).toEqual(['review_submit', 'transcript']);
+    expect(detected.unmatchedSlots).toEqual(['review_submit', 'transcript', 'giveaway']);
     expect(detected.matchedMemberRole?.id).toBe('93');
     expect(detected.matchedClientRole?.id).toBe('92');
     expect(detected.matchedStaffRoles.map((r) => r.id)).toEqual(['90', '91']);

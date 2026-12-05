@@ -27,7 +27,8 @@ export type CoreChannelSlot =
   | 'client_chat'
   | 'support_voice'
   | 'music_voice'
-  | 'music_text';
+  | 'music_text'
+  | 'giveaway';
 
 export type ShopChannelSlot =
   | 'external-max'
@@ -89,6 +90,12 @@ export const CHANNEL_SLOT_CATALOG: readonly ChannelSlotMeta[] = [
   { slot: 'guide:free-fire', label: 'STUFFS: FREE-FIRE', expectedKinds: ['text'], aliases: ['free fire', 'freefire'] },
   { slot: 'guide:emulator', label: 'STUFFS: EMULATOR', expectedKinds: ['text'], aliases: ['emulator', 'emulators'] },
   { slot: 'guide:requirements', label: 'STUFFS: REQUIREMENTS', expectedKinds: ['text'], aliases: ['requirements', 'setup requirements'] },
+  {
+    slot: 'giveaway',
+    label: 'GIVEAWAYS',
+    expectedKinds: ['text'],
+    aliases: ['giveaways', 'giveaway', 'free keys', 'drops'],
+  },
 ];
 
 const CORE_SLOT_COLUMN_MAP: Record<CoreChannelSlot, keyof GuildConfigRow> = {
@@ -108,6 +115,7 @@ const CORE_SLOT_COLUMN_MAP: Record<CoreChannelSlot, keyof GuildConfigRow> = {
   support_voice: 'supportVoiceChannelId',
   music_voice: 'musicVoiceChannelId',
   music_text: 'musicTextChannelId',
+  giveaway: 'giveawayChannelId',
 };
 
 export interface AutoDetectResult {
@@ -528,5 +536,44 @@ export class GuildConfigService {
       });
 
     return updatedConfig;
+  }
+
+  async updateYouTubeAiSettings(
+    guildId: string,
+    patch: {
+      geminiApiKey?: string | null;
+      youtubeChannelName?: string;
+      youtubeChannelHandle?: string;
+      youtubeChannelUrl?: string;
+      giveawayChannelId?: string | null;
+    },
+  ): Promise<GuildConfigRow> {
+    await this.ensureConfig(guildId);
+    const updates: Partial<typeof guildConfigs.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (patch.geminiApiKey !== undefined) {
+      updates.geminiApiKey = patch.geminiApiKey?.trim() || null;
+    }
+    if (patch.youtubeChannelName !== undefined && patch.youtubeChannelName.trim()) {
+      updates.youtubeChannelName = patch.youtubeChannelName.trim();
+    }
+    if (patch.youtubeChannelHandle !== undefined && patch.youtubeChannelHandle.trim()) {
+      updates.youtubeChannelHandle = patch.youtubeChannelHandle.trim();
+    }
+    if (patch.youtubeChannelUrl !== undefined && patch.youtubeChannelUrl.trim()) {
+      updates.youtubeChannelUrl = patch.youtubeChannelUrl.trim();
+    }
+    if (patch.giveawayChannelId !== undefined) {
+      updates.giveawayChannelId = patch.giveawayChannelId;
+    }
+
+    const [updated] = await this.db
+      .update(guildConfigs)
+      .set(updates)
+      .where(eq(guildConfigs.guildId, guildId))
+      .returning();
+    this.cache.set(guildId, updated!);
+    return updated!;
   }
 }

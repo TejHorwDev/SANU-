@@ -377,6 +377,10 @@ export async function handleTicketButton(
       await interaction.editReply({ content: 'Only Staff/Admins can permanently delete ticket channels.' });
       return;
     }
+    if (client.giveawayService) {
+      const { releaseGiveawayClaimAndRefreshCard } = await import('../../services/giveawayWorkflow.js');
+      await releaseGiveawayClaimAndRefreshCard(client, interaction.guild, ticket.id).catch(() => undefined);
+    }
     await client.ticketService.deleteTicketRecord(interaction.guild.id, ticket.id);
     await interaction.editReply({
       content: `Deleting Ticket #${formatTicketNumber(ticket.ticketNumber)} channel...`,

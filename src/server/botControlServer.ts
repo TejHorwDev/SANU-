@@ -4,12 +4,16 @@ import type { BotClient } from '../types/bot.js';
 import {
   applyAndSyncGlobalAccentColor,
   createDashboardChannel,
+  deleteGiveawayFromDashboard,
   deleteReviewFromDashboard,
   deleteShopFromDashboard,
+  ensureGiveawayChannelFromDashboard,
   listGuildEntitiesForDashboard,
+  manageGiveawayClaimFromDashboard,
   manageOrderFromDashboard,
   postAnnouncementFromDashboard,
   postProofFromDashboard,
+  syncGiveawayFromDashboard,
   syncGuideFromDashboard,
   syncMusicSettingsLive,
   syncPanelFromDashboard,
@@ -317,6 +321,52 @@ export function startBotControlServer(
               return;
             }
             const resData = await applyAndSyncGlobalAccentColor(client, guildId, colorInt);
+            sendJson(res, 200, resData);
+            return;
+          }
+          case '/internal/giveaways/ensure-channel': {
+            const resData = await ensureGiveawayChannelFromDashboard(client, guildId);
+            sendJson(res, 200, resData);
+            return;
+          }
+          case '/internal/giveaways/sync': {
+            const resData = await syncGiveawayFromDashboard(client, {
+              guildId,
+              giveawayId: typeof body.giveawayId === 'number' ? body.giveawayId : null,
+              slug: typeof body.slug === 'string' ? body.slug : null,
+              channelId: typeof body.channelId === 'string' ? body.channelId : null,
+            });
+            sendJson(res, 200, resData);
+            return;
+          }
+          case '/internal/giveaways/delete': {
+            const giveawayId = Number(body.giveawayId);
+            if (!Number.isFinite(giveawayId)) {
+              sendJson(res, 400, { error: 'Valid giveawayId required' });
+              return;
+            }
+            const resData = await deleteGiveawayFromDashboard(client, {
+              guildId,
+              giveawayId,
+              deleteDb: body.deleteDb !== false,
+            });
+            sendJson(res, 200, resData);
+            return;
+          }
+          case '/internal/giveaways/claim-action': {
+            const claimId = Number(body.claimId);
+            const action = String(body.action ?? '') as 'approve' | 'reject_retry' | 'reject_close';
+            if (!Number.isFinite(claimId) || !['approve', 'reject_retry', 'reject_close'].includes(action)) {
+              sendJson(res, 400, { error: 'Valid claimId and action required' });
+              return;
+            }
+            const resData = await manageGiveawayClaimFromDashboard(client, {
+              guildId,
+              claimId,
+              action,
+              actorTag: typeof body.actorTag === 'string' ? body.actorTag : undefined,
+              reason: typeof body.reason === 'string' ? body.reason : undefined,
+            });
             sendJson(res, 200, resData);
             return;
           }

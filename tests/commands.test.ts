@@ -71,6 +71,7 @@ describe('command registration and interaction routing', () => {
       'announce',
       'guide',
       'shop',
+      'giveaway',
       'ticket',
       'proof',
       'client',

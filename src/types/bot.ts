@@ -13,6 +13,7 @@ import {
 import type { EnvConfig } from '../config/env.js';
 import type { BotDatabase, DatabaseHandle } from '../db/client.js';
 import type { DeliveryService } from '../services/deliveryService.js';
+import type { GiveawayService } from '../services/giveawayService.js';
 import type { GuideService } from '../services/guideService.js';
 import type { GuildConfigService } from '../services/guildConfigService.js';
 import type { MediaService } from '../services/mediaService.js';
@@ -94,6 +95,7 @@ export class BotClient extends Client {
   ticketService: TicketService | null = null;
   orderService: OrderService | null = null;
   deliveryService: DeliveryService | null = null;
+  giveawayService: GiveawayService | null = null;
   reviewService: ReviewService | null = null;
   musicService: MusicService | null = null;
 

@@ -96,6 +96,11 @@ export const guildConfigs = pgTable('guild_configs', {
   supportVoiceChannelId: text('support_voice_channel_id'),
   musicVoiceChannelId: text('music_voice_channel_id'),
   musicTextChannelId: text('music_text_channel_id'),
+  giveawayChannelId: text('giveaway_channel_id'),
+  geminiApiKey: text('gemini_api_key'),
+  youtubeChannelName: text('youtube_channel_name').notNull().default('DEV INDRA'),
+  youtubeChannelHandle: text('youtube_channel_handle').notNull().default('@devindra_oo'),
+  youtubeChannelUrl: text('youtube_channel_url').notNull().default('https://www.youtube.com/@devindra_oo'),
   shopChannels: jsonb('shop_channels').$type<Record<string, string>>().notNull().default({}),
   guideChannels: jsonb('guide_channels').$type<Record<string, string>>().notNull().default({}),
   globalAccentColor: integer('global_accent_color').notNull().default(0xef4444),
@@ -277,6 +282,91 @@ export const mediaAssets = pgTable('media_assets', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export type GiveawayPrizeMode = 'license_key' | 'account_pass' | 'both' | 'package_only';
+export type GiveawayShareMode = 'unique_pool' | 'shared_single';
+export type GiveawayStatus = 'draft' | 'active' | 'ended';
+export type GiveawayClaimStatus = 'pending_screenshot' | 'needs_staff' | 'delivered';
+
+export interface GiveawayPrizeItem {
+  id: string;
+  licenseKey?: string | null;
+  username?: string | null;
+  password?: string | null;
+  note?: string | null;
+  claimedByUserId?: string | null;
+  claimedAt?: string | null;
+}
+
+export const giveaways = pgTable(
+  'giveaways',
+  {
+    id: serial('id').primaryKey(),
+    guildId: text('guild_id').notNull(),
+    slug: text('slug').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    productSlug: text('product_slug'),
+    prizeMode: text('prize_mode').$type<GiveawayPrizeMode>().notNull().default('license_key'),
+    shareMode: text('share_mode').$type<GiveawayShareMode>().notNull().default('unique_pool'),
+    prizePool: jsonb('prize_pool').$type<GiveawayPrizeItem[]>().notNull().default([]),
+    maxClaims: integer('max_claims').notNull().default(10),
+    claimedCount: integer('claimed_count').notNull().default(0),
+    packageFilename: text('package_filename'),
+    packageUrl: text('package_url'),
+    packageNotes: text('package_notes'),
+    requirementsText: text('requirements_text'),
+    youtubeChannelName: text('youtube_channel_name'),
+    youtubeChannelHandle: text('youtube_channel_handle'),
+    youtubeChannelUrl: text('youtube_channel_url'),
+    requireYoutubeVerify: boolean('require_youtube_verify').notNull().default(true),
+    requiredRoleId: text('required_role_id'),
+    grantRoleId: text('grant_role_id'),
+    channelId: text('channel_id'),
+    messageId: text('message_id'),
+    thumbnailUrl: text('thumbnail_url'),
+    bannerUrl: text('banner_url'),
+    accentColor: integer('accent_color').notNull().default(0xef4444),
+    buttonLabel: text('button_label').notNull().default('🎁 Claim Giveaway'),
+    status: text('status').$type<GiveawayStatus>().notNull().default('active'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex('giveaways_guild_slug_idx').on(table.guildId, table.slug)],
+);
+
+export const giveawayClaims = pgTable(
+  'giveaway_claims',
+  {
+    id: serial('id').primaryKey(),
+    giveawayId: integer('giveaway_id').notNull(),
+    guildId: text('guild_id').notNull(),
+    userId: text('user_id').notNull(),
+    username: text('username'),
+    ticketId: integer('ticket_id'),
+    ticketChannelId: text('ticket_channel_id'),
+    status: text('status').$type<GiveawayClaimStatus>().notNull().default('pending_screenshot'),
+    screenshotUrl: text('screenshot_url'),
+    screenshotHash: text('screenshot_hash'),
+    aiVerdict: text('ai_verdict'),
+    aiConfidence: integer('ai_confidence'),
+    aiReason: text('ai_reason'),
+    prizeItemId: text('prize_item_id'),
+    deliveredKey: text('delivered_key'),
+    deliveredUsername: text('delivered_username'),
+    deliveredPassword: text('delivered_password'),
+    deliveredPackageFilename: text('delivered_package_filename'),
+    reviewedBy: text('reviewed_by'),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('giveaway_claims_giveaway_user_idx').on(table.giveawayId, table.userId),
+    index('giveaway_claims_guild_status_idx').on(table.guildId, table.status),
+    index('giveaway_claims_guild_hash_idx').on(table.guildId, table.screenshotHash),
+  ],
+);
+
 export type GuildConfigRow = typeof guildConfigs.$inferSelect;
 export type ManagedPanelRow = typeof managedPanels.$inferSelect;
 export type OrderRow = typeof clientOrders.$inferSelect;
@@ -284,3 +374,5 @@ export type DeliveryRow = typeof productDeliveries.$inferSelect;
 export type ReviewRow = typeof reviews.$inferSelect;
 export type MusicSettingsRow = typeof musicSettings.$inferSelect;
 export type MediaAssetRow = typeof mediaAssets.$inferSelect;
+export type GiveawayRow = typeof giveaways.$inferSelect;
+export type GiveawayClaimRow = typeof giveawayClaims.$inferSelect;

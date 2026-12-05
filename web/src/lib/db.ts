@@ -60,6 +60,11 @@ export async function ensureDashboardDb(): Promise<Pool> {
       ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS global_accent_color INTEGER NOT NULL DEFAULT 15680580;
       ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS brand_name TEXT NOT NULL DEFAULT 'INDRA BOT SYSTEM';
       ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS review_submit_channel_id TEXT;
+      ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS giveaway_channel_id TEXT;
+      ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS gemini_api_key TEXT;
+      ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS youtube_channel_name TEXT NOT NULL DEFAULT 'DEV INDRA';
+      ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS youtube_channel_handle TEXT NOT NULL DEFAULT '@devindra_oo';
+      ALTER TABLE guild_configs ADD COLUMN IF NOT EXISTS youtube_channel_url TEXT NOT NULL DEFAULT 'https://www.youtube.com/@devindra_oo';
       ALTER TABLE guides ADD COLUMN IF NOT EXISTS eyebrow TEXT;
       ALTER TABLE guides ADD COLUMN IF NOT EXISTS footer_text TEXT;
       ALTER TABLE guides ADD COLUMN IF NOT EXISTS buttons_json JSONB NOT NULL DEFAULT '[]'::jsonb;
@@ -106,6 +111,66 @@ export async function ensureDashboardDb(): Promise<Pool> {
       );
       CREATE INDEX IF NOT EXISTS product_deliveries_guild_created_idx ON product_deliveries (guild_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS product_deliveries_guild_slug_idx ON product_deliveries (guild_id, product_slug);
+      CREATE TABLE IF NOT EXISTS giveaways (
+        id SERIAL PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        product_slug TEXT,
+        prize_mode TEXT NOT NULL DEFAULT 'license_key',
+        share_mode TEXT NOT NULL DEFAULT 'unique_pool',
+        prize_pool JSONB NOT NULL DEFAULT '[]'::jsonb,
+        max_claims INTEGER NOT NULL DEFAULT 10,
+        claimed_count INTEGER NOT NULL DEFAULT 0,
+        package_filename TEXT,
+        package_url TEXT,
+        package_notes TEXT,
+        requirements_text TEXT,
+        youtube_channel_name TEXT,
+        youtube_channel_handle TEXT,
+        youtube_channel_url TEXT,
+        require_youtube_verify BOOLEAN NOT NULL DEFAULT TRUE,
+        required_role_id TEXT,
+        grant_role_id TEXT,
+        channel_id TEXT,
+        message_id TEXT,
+        thumbnail_url TEXT,
+        banner_url TEXT,
+        accent_color INTEGER NOT NULL DEFAULT 15680580,
+        button_label TEXT NOT NULL DEFAULT '🎁 Claim Giveaway',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS giveaways_guild_slug_idx ON giveaways (guild_id, slug);
+      CREATE TABLE IF NOT EXISTS giveaway_claims (
+        id SERIAL PRIMARY KEY,
+        giveaway_id INTEGER NOT NULL,
+        guild_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        username TEXT,
+        ticket_id INTEGER,
+        ticket_channel_id TEXT,
+        status TEXT NOT NULL DEFAULT 'pending_screenshot',
+        screenshot_url TEXT,
+        screenshot_hash TEXT,
+        ai_verdict TEXT,
+        ai_confidence INTEGER,
+        ai_reason TEXT,
+        prize_item_id TEXT,
+        delivered_key TEXT,
+        delivered_username TEXT,
+        delivered_password TEXT,
+        delivered_package_filename TEXT,
+        reviewed_by TEXT,
+        delivered_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS giveaway_claims_giveaway_user_idx ON giveaway_claims (giveaway_id, user_id);
+      CREATE INDEX IF NOT EXISTS giveaway_claims_guild_status_idx ON giveaway_claims (guild_id, status);
+      CREATE INDEX IF NOT EXISTS giveaway_claims_guild_hash_idx ON giveaway_claims (guild_id, screenshot_hash);
     `);
   }
   return pool;

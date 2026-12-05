@@ -44,6 +44,8 @@ export async function fetchDashboardState(guildId: string) {
     reviewsRes,
     musicRes,
     mediaRes,
+    giveawaysRes,
+    giveawayClaimsRes,
     health,
     entitiesBridge,
   ] = await Promise.all([
@@ -71,6 +73,13 @@ export async function fetchDashboardState(guildId: string) {
     pool.query(
       `SELECT id, guild_id, filename, mime_type, byte_size, tag, created_at
        FROM media_assets WHERE guild_id = $1 ORDER BY created_at DESC`,
+      [guildId],
+    ),
+    pool.query(`SELECT * FROM giveaways WHERE guild_id = $1 ORDER BY created_at DESC, id DESC`, [
+      guildId,
+    ]),
+    pool.query(
+      `SELECT * FROM giveaway_claims WHERE guild_id = $1 ORDER BY updated_at DESC, id DESC LIMIT 250`,
       [guildId],
     ),
     getBotHealthSnapshot(),
@@ -129,6 +138,23 @@ export async function fetchDashboardState(guildId: string) {
     supportVoiceChannelId: (rawConfig.support_voice_channel_id as string | null) ?? null,
     musicVoiceChannelId: (rawConfig.music_voice_channel_id as string | null) ?? null,
     musicTextChannelId: (rawConfig.music_text_channel_id as string | null) ?? null,
+    giveawayChannelId: (rawConfig.giveaway_channel_id as string | null) ?? null,
+    hasGeminiApiKey: Boolean(
+      (rawConfig.gemini_api_key as string | null)?.trim() || process.env.GEMINI_API_KEY?.trim(),
+    ),
+    geminiKeySource: (rawConfig.gemini_api_key as string | null)?.trim()
+      ? ('dashboard' as const)
+      : process.env.GEMINI_API_KEY?.trim()
+        ? ('env' as const)
+        : ('none' as const),
+    geminiKeyLast4: (rawConfig.gemini_api_key as string | null)?.trim()
+      ? String(rawConfig.gemini_api_key).trim().slice(-4)
+      : null,
+    youtubeChannelName: String(rawConfig.youtube_channel_name ?? 'DEV INDRA'),
+    youtubeChannelHandle: String(rawConfig.youtube_channel_handle ?? '@devindra_oo'),
+    youtubeChannelUrl: String(
+      rawConfig.youtube_channel_url ?? 'https://www.youtube.com/@devindra_oo',
+    ),
     shopChannels: (rawConfig.shop_channels ?? {}) as Record<string, string>,
     guideChannels: (rawConfig.guide_channels ?? {}) as Record<string, string>,
     updatedAt: new Date(rawConfig.updated_at).toISOString(),
@@ -312,8 +338,86 @@ export async function fetchDashboardState(guildId: string) {
     url: `/api/media/${row.id}`,
   }));
 
+  const giveaways = giveawaysRes.rows.map((row) => ({
+    id: Number(row.id),
+    slug: String(row.slug),
+    title: String(row.title),
+    description: String(row.description ?? ''),
+    productSlug: (row.product_slug as string | null) ?? null,
+    prizeMode: String(row.prize_mode ?? 'license_key') as
+      | 'license_key'
+      | 'account_pass'
+      | 'both'
+      | 'package_only',
+    shareMode: String(row.share_mode ?? 'unique_pool') as 'unique_pool' | 'shared_single',
+    prizePool: Array.isArray(row.prize_pool)
+      ? (row.prize_pool as Array<{
+          id: string;
+          licenseKey?: string | null;
+          username?: string | null;
+          password?: string | null;
+          note?: string | null;
+          claimedByUserId?: string | null;
+          claimedAt?: string | null;
+        }>)
+      : [],
+    maxClaims: Number(row.max_claims ?? 10),
+    claimedCount: Number(row.claimed_count ?? 0),
+    packageFilename: (row.package_filename as string | null) ?? null,
+    packageUrl: (row.package_url as string | null) ?? null,
+    packageNotes: (row.package_notes as string | null) ?? null,
+    requirementsText: (row.requirements_text as string | null) ?? null,
+    youtubeChannelName: (row.youtube_channel_name as string | null) ?? null,
+    youtubeChannelHandle: (row.youtube_channel_handle as string | null) ?? null,
+    youtubeChannelUrl: (row.youtube_channel_url as string | null) ?? null,
+    requireYoutubeVerify:
+      typeof row.require_youtube_verify === 'boolean' ? row.require_youtube_verify : true,
+    requiredRoleId: (row.required_role_id as string | null) ?? null,
+    grantRoleId: (row.grant_role_id as string | null) ?? null,
+    channelId: (row.channel_id as string | null) ?? null,
+    messageId: (row.message_id as string | null) ?? null,
+    thumbnailUrl: (row.thumbnail_url as string | null) ?? null,
+    bannerUrl: (row.banner_url as string | null) ?? null,
+    accentColor: Number(row.accent_color ?? globalAccentColor),
+    accentHex: intToHexColor(Number(row.accent_color ?? globalAccentColor)),
+    buttonLabel: String(row.button_label ?? '🎁 Claim Giveaway'),
+    status: String(row.status ?? 'active') as 'draft' | 'active' | 'ended',
+    createdAt: new Date(row.created_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+  }));
+
+  const giveawayClaims = giveawayClaimsRes.rows.map((row) => ({
+    id: Number(row.id),
+    giveawayId: Number(row.giveaway_id),
+    guildId: String(row.guild_id),
+    userId: String(row.user_id),
+    username: (row.username as string | null) ?? null,
+    ticketId: row.ticket_id ? Number(row.ticket_id) : null,
+    ticketChannelId: (row.ticket_channel_id as string | null) ?? null,
+    status: String(row.status ?? 'pending_screenshot') as
+      | 'pending_screenshot'
+      | 'needs_staff'
+      | 'delivered',
+    screenshotUrl: (row.screenshot_url as string | null) ?? null,
+    screenshotHash: (row.screenshot_hash as string | null) ?? null,
+    aiVerdict: (row.ai_verdict as string | null) ?? null,
+    aiConfidence: row.ai_confidence !== null && row.ai_confidence !== undefined ? Number(row.ai_confidence) : null,
+    aiReason: (row.ai_reason as string | null) ?? null,
+    prizeItemId: (row.prize_item_id as string | null) ?? null,
+    deliveredKey: (row.delivered_key as string | null) ?? null,
+    deliveredUsername: (row.delivered_username as string | null) ?? null,
+    deliveredPassword: (row.delivered_password as string | null) ?? null,
+    deliveredPackageFilename: (row.delivered_package_filename as string | null) ?? null,
+    reviewedBy: (row.reviewed_by as string | null) ?? null,
+    deliveredAt: row.delivered_at ? new Date(row.delivered_at).toISOString() : null,
+    createdAt: new Date(row.created_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+  }));
+
   const activeOrders = orders.filter((o) => o.status === 'active').length;
   const openTickets = tickets.filter((t) => t.status !== 'closed').length;
+  const activeGiveaways = giveaways.filter((g) => g.status === 'active').length;
+  const pendingGiveawayClaims = giveawayClaims.filter((c) => c.status !== 'delivered').length;
   const reviewCount = reviews.length;
   const avgRating =
     reviewCount > 0
@@ -335,6 +439,8 @@ export async function fetchDashboardState(guildId: string) {
     reviews,
     music,
     media,
+    giveaways,
+    giveawayClaims,
     stats: {
       activeOrders,
       totalOrders: orders.length,
@@ -347,6 +453,9 @@ export async function fetchDashboardState(guildId: string) {
       guideCount: guides.length,
       mediaCount: media.length,
       totalMediaBytes,
+      giveawayCount: giveaways.length,
+      activeGiveaways,
+      pendingGiveawayClaims,
     },
   };
 }

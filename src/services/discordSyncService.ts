@@ -29,6 +29,12 @@ import {
   type RulesPanelConfig,
 } from '../utils/landingCards.js';
 import { clearRenderedCardCache } from '../utils/musicCardRenderer.js';
+import {
+  approveGiveawayClaimByStaff,
+  ensureGiveawayChannel,
+  rejectGiveawayClaimByStaff,
+  syncGiveawayDiscordMessage,
+} from './giveawayWorkflow.js';
 import { buildPanelSyncAttachments } from '../utils/mediaHelper.js';
 import { isValidFilterKey, normalizeMusicCardStyle } from './musicService.js';
 import { buildProductCard } from '../utils/shopCards.js';
@@ -932,4 +938,127 @@ export async function applyAndSyncGlobalAccentColor(
     synced,
     errors,
   };
+}
+
+export async function ensureGiveawayChannelFromDashboard(client: BotClient, guildId: string) {
+  client.guildConfigService?.invalidateCache(guildId);
+  const guild = await resolveTargetGuild(client, guildId);
+  const res = await ensureGiveawayChannel(guild, client);
+  if (!res.ok) {
+    throw new Error(res.reason);
+  }
+  return res;
+}
+
+export async function syncGiveawayFromDashboard(
+  client: BotClient,
+  input: {
+    readonly guildId: string;
+    readonly giveawayId?: number | null;
+    readonly slug?: string | null;
+    readonly channelId?: string | null;
+  },
+) {
+  if (!client.giveawayService) {
+    throw new Error('Giveaway service unavailable.');
+  }
+  client.guildConfigService?.invalidateCache(input.guildId);
+  const guild = await resolveTargetGuild(client, input.guildId);
+
+  let giveaway = input.giveawayId
+    ? await client.giveawayService.getById(input.guildId, input.giveawayId)
+    : input.slug
+      ? await client.giveawayService.getBySlug(input.guildId, input.slug)
+      : null;
+
+  if (!giveaway) {
+    throw new Error('Giveaway not found.');
+  }
+
+  if (input.channelId && input.channelId !== giveaway.channelId) {
+    giveaway = await client.giveawayService.upsertGiveaway({
+      guildId: input.guildId,
+      id: giveaway.id,
+      slug: giveaway.slug,
+      title: giveaway.title,
+      channelId: input.channelId,
+    });
+  }
+
+  const syncRes = await syncGiveawayDiscordMessage(client, guild, giveaway);
+  if (!syncRes.ok) {
+    throw new Error(syncRes.reason);
+  }
+
+  return syncRes;
+}
+
+export async function deleteGiveawayFromDashboard(
+  client: BotClient,
+  input: {
+    readonly guildId: string;
+    readonly giveawayId: number;
+    readonly deleteDb?: boolean;
+  },
+) {
+  if (!client.giveawayService) {
+    throw new Error('Giveaway service unavailable.');
+  }
+  const giveaway = await client.giveawayService.getById(input.guildId, input.giveawayId);
+  if (giveaway) {
+    const guild = await client.guilds.fetch(input.guildId).catch(() => null);
+    if (guild && giveaway.channelId && giveaway.messageId) {
+      const ch = await guild.channels.fetch(giveaway.channelId).catch(() => null);
+      if (ch && ch.isTextBased() && 'messages' in ch) {
+        await ch.messages.fetch(giveaway.messageId).then((m) => m.delete()).catch(() => undefined);
+      }
+    }
+    await client.panelService?.deletePanel(input.guildId, `giveaway:${giveaway.slug}`);
+    if (input.deleteDb !== false) {
+      await client.giveawayService.deleteGiveaway(input.guildId, giveaway.id);
+    }
+  }
+  return { ok: true, giveawayId: input.giveawayId };
+}
+
+export async function manageGiveawayClaimFromDashboard(
+  client: BotClient,
+  input: {
+    readonly guildId: string;
+    readonly claimId: number;
+    readonly action: 'approve' | 'reject_retry' | 'reject_close';
+    readonly actorTag?: string;
+    readonly reason?: string;
+  },
+) {
+  const guild = await resolveTargetGuild(client, input.guildId);
+  const actorTag = input.actorTag?.trim() || 'Dashboard Admin';
+
+  if (input.action === 'approve') {
+    const res = await approveGiveawayClaimByStaff({
+      client,
+      guild,
+      claimId: input.claimId,
+      reviewedBy: actorTag,
+    });
+    if (!res.ok) {
+      throw new Error(res.reason);
+    }
+    return { ok: true, claim: res.claim };
+  }
+
+  const res = await rejectGiveawayClaimByStaff({
+    client,
+    guild,
+    claimId: input.claimId,
+    actorTag,
+    reason:
+      input.reason?.trim() ||
+      'Screenshot could not be verified for YouTube subscription.',
+    closeAndRelease: input.action === 'reject_close',
+  });
+  if (!res.ok) {
+    throw new Error(res.reason);
+  }
+  return { ok: true, released: res.released };
 }

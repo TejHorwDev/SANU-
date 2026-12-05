@@ -1,6 +1,7 @@
 import { Events } from 'discord.js';
 import { createBotClient } from './client.js';
 import { handleAnnounceModal } from './commands/admin/announce.js';
+import { handleGiveawayButton } from './commands/admin/giveaway.js';
 import { handleGuideButton, handleGuideModal, handleGuideSelectMenu } from './commands/admin/guide.js';
 import { handleRulesModal } from './commands/admin/rules.js';
 import { handleSetupButton } from './commands/admin/setup.js';
@@ -33,6 +34,7 @@ import { registerEvents } from './loaders/eventLoader.js';
 import { startBotControlServer } from './server/botControlServer.js';
 import type { HealthServerHandle } from './server/health.js';
 import { DeliveryService } from './services/deliveryService.js';
+import { GiveawayService } from './services/giveawayService.js';
 import { GuideService } from './services/guideService.js';
 import { GuildConfigService } from './services/guildConfigService.js';
 import { MediaService } from './services/mediaService.js';
@@ -67,6 +69,7 @@ async function bootstrap(): Promise<void> {
     client.ticketService = new TicketService(dbHandle.db);
     client.orderService = new OrderService(dbHandle.db);
     client.deliveryService = new DeliveryService(dbHandle.db);
+    client.giveawayService = new GiveawayService(dbHandle.db);
     client.reviewService = new ReviewService(dbHandle.db);
     setMusicCardMediaService(client.mediaService);
     setDbMediaBinaryLoader(async (id) => {
@@ -102,6 +105,9 @@ async function bootstrap(): Promise<void> {
   });
   client.buttons.set('ticket', async (interaction, botClient) => {
     await handleTicketButton(interaction, botClient);
+  });
+  client.buttons.set('giveaway', async (interaction, botClient) => {
+    await handleGiveawayButton(interaction, botClient);
   });
   client.buttons.set('review', async (interaction, botClient) => {
     await handleReviewButton(interaction, botClient);

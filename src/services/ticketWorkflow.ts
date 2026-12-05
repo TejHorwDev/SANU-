@@ -411,6 +411,11 @@ export async function closePrivateTicket(input: {
     collected.transcriptText,
   );
 
+  if (client.giveawayService) {
+    const { releaseGiveawayClaimAndRefreshCard } = await import('./giveawayWorkflow.js');
+    await releaseGiveawayClaimAndRefreshCard(client, guild, ticket.id).catch(() => undefined);
+  }
+
   if ('permissionOverwrites' in channel && typeof channel.permissionOverwrites.edit === 'function') {
     await channel.permissionOverwrites
       .edit(ticket.userId, {

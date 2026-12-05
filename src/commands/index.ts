@@ -1,6 +1,7 @@
 import type { BotCommand } from '../types/bot.js';
 import { announceCommand } from './admin/announce.js';
 import { clientCommand } from './admin/client.js';
+import { giveawayCommand } from './admin/giveaway.js';
 import { guideCommand } from './admin/guide.js';
 import { linksCommand } from './admin/links.js';
 import { migrateCommand } from './admin/migrate.js';
@@ -28,6 +29,7 @@ export const commands: readonly BotCommand[] = [
   announceCommand,
   guideCommand,
   shopCommand,
+  giveawayCommand,
   ticketCommand,
   proofCommand,
   clientCommand,

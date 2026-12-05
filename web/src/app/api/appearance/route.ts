@@ -120,6 +120,7 @@ export async function POST(req: NextRequest) {
       support_voice_channel_id = $20,
       music_voice_channel_id = $21,
       music_text_channel_id = $22,
+      giveaway_channel_id = $23,
       updated_at = NOW()
      WHERE guild_id = $1`,
     [
@@ -145,6 +146,7 @@ export async function POST(req: NextRequest) {
       nullableSnowflake(body.supportVoiceChannelId),
       nullableSnowflake(body.musicVoiceChannelId),
       nullableSnowflake(body.musicTextChannelId),
+      nullableSnowflake(body.giveawayChannelId),
     ],
   );
 
